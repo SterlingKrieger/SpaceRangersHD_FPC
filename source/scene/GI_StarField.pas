@@ -33,10 +33,8 @@ type
   PStarFieldPoint = PointerToTStarFieldPoint;
 
   TStarFieldPixel = record
-    ByteOffset: Integer;
     Position: TPoint;
     Color: Word;
-    SavedPixel: Word;
   end;
 
   PStarFieldPixel = PointerToTStarFieldPixel;
@@ -61,19 +59,13 @@ type
     Pixels: PStarFieldPixel;
     PixelCapacity: Integer;
     PixelCount: Integer;
-    PreviousPixels: PStarFieldPixel;
-    PreviousPixelCount: Integer;
     BackgroundScale: Single;
-    PreviousBackgroundBounds: TRect;
     BackgroundBounds: TRect;
     procedure SetSize(Size: TPoint); override;
     procedure LoadFromConfigPath(const Path: WideString); override;
     procedure Invalidate; override;
     procedure Draw(ClipRect: TRect); override;
     procedure DrawUpdateRects(ClipRect: TRect); override;
-    procedure CommitFrameDraw; override;
-    procedure ErasePreviousFrame; override;
-    procedure PrepareFrameDraw; override;
     procedure LoadFromBlock(Block: TBlockParEC); override;
     constructor Create(Owner: TObjectGI);
     destructor Destroy; override;
@@ -95,8 +87,6 @@ uses
   EC_Cache,
   GR_Main,
   GR_DX,
-  GR_gi,
-  GR_GraphBuf,
   GlobalsV,
   Classes,
   SysUtils;
@@ -150,7 +140,6 @@ constructor TStarFieldGI.Create(Owner: TObjectGI);
 begin
   inherited Create(Owner);
   BackgroundCache := TCGaiControlEC.Create;
-  GlobalCache.ResetControl(BackgroundCache);
   Stars := TStarFieldList.Create;
   ViewDirty := True;
   MessageLoop.RegionDrawControl := Self;
@@ -169,12 +158,6 @@ begin
   end;
   PixelCount := 0;
   PixelCapacity := 0;
-  if PreviousPixels <> nil then
-  begin
-    FreeEC(PreviousPixels);
-    PreviousPixels := nil;
-  end;
-  PreviousPixelCount := 0;
   BackgroundCache.Free;
   BackgroundCache := nil;
   inherited Destroy;
@@ -195,7 +178,6 @@ procedure TStarFieldGI.GrowPixelBuffers;
 begin
   Inc(PixelCapacity, 64);
   Pixels := ReAllocREC(Pixels, PixelCapacity * SizeOf(TStarFieldPixel));
-  PreviousPixels := ReAllocREC(PreviousPixels, PixelCapacity * SizeOf(TStarFieldPixel));
 end;
 
 procedure TStarFieldGI.RebuildProjectedPixels;
@@ -203,10 +185,9 @@ var
   Point: PStarFieldPoint;
   Pixel: PStarFieldPixel;
   Position: TPoint;
-  Left, Top, Right, Bottom, I, Pitch: Integer;
+  Left, Top, Right, Bottom, I: Integer;
 begin
   ClearProjectedPixels;
-  Pitch := ScreenRenderBuffer.PitchBytes;
   Left := HitTestBounds.Left;
   Top := HitTestBounds.Top;
   Right := HitTestBounds.Right;
@@ -222,7 +203,6 @@ begin
       if PixelCount > PixelCapacity then
         GrowPixelBuffers;
       Pixel := AddPointerOffset(Pixels, (PixelCount - 1) * SizeOf(TStarFieldPixel));
-      Pixel.ByteOffset := Position.X * 2 + Position.Y * Pitch;
       Pixel.Position := Position;
       Pixel.Color := Point.Color;
     end;
@@ -283,11 +263,9 @@ var
   X, Y, Width, Height: Integer;
   Bounds: TRect;
 begin
-  SkipSavedPixelRestore := False;
   if BGImage then
     if BackgroundCache.CacheKey <> '' then
     begin
-      SkipSavedPixelRestore := True;
       Data := AcquireCachedGai(BackgroundCache);
       try
         Bounds := Data.GetBoundsRect;
@@ -303,199 +281,40 @@ begin
       Bounds.Right := X + Width;
       Bounds.Bottom := Y + Height;
       BackgroundBounds := Bounds;
-      SkipSavedPixelRestore := not CompareMem(@BackgroundBounds, @PreviousBackgroundBounds, SizeOf(TRect));
+      FullFrameRedrawRequested := True;
     end;
-end;
-
-procedure TStarFieldGI.ErasePreviousFrame;
-var
-  Pixel: PStarFieldPixel;
-  Buffer: Pointer;
-  I: Integer;
-begin
-  if ViewDirty then
-  begin
-    RebuildProjectedPixels;
-    ViewDirty := False;
-  end;
-  if not HardwareRenderingEnabled then
-  begin
-    Buffer := ScreenRenderBuffer.GetPixels;
-    if not SkipSavedPixelRestore then
-    begin
-      if (not BGImage) or (BackgroundCache.CacheKey = '') then
-      begin
-        Pixel := PreviousPixels;
-        for I := 0 to PreviousPixelCount - 1 do
-        begin
-          WriteWordEC(AddPointerOffset(Buffer, Pixel.ByteOffset), 0);
-          Pixel := AddPointerOffset(Pixel, SizeOf(TStarFieldPixel));
-        end;
-      end
-      else
-      begin
-        Pixel := PreviousPixels;
-        for I := 0 to PreviousPixelCount - 1 do
-        begin
-          WriteWordEC(AddPointerOffset(Buffer, Pixel.ByteOffset), Pixel.SavedPixel);
-          Pixel := AddPointerOffset(Pixel, SizeOf(TStarFieldPixel));
-        end;
-      end;
-    end;
-  end;
 end;
 
 procedure TStarFieldGI.DrawBackground(ClipRect: TRect);
 var
-  I, X, Y, Width, Height: Integer;
-  Data: TCGaiEC;
-  Frame: TgiGR;
-  Intersection, Bounds: TRect;
-begin
-  if (not BGImage)
-      or (BackgroundCache.CacheKey = '')
-      or (BackgroundBounds.Top >= ClipRect.Bottom)
-      or (BackgroundBounds.Bottom <= ClipRect.Top)
-      or (BackgroundBounds.Left >= ClipRect.Right)
-      or (BackgroundBounds.Right <= ClipRect.Left) then
-  begin
-    X := ClipRect.Left;
-    Y := ClipRect.Top;
-    Width := ClipRect.Right - X;
-    Height := ClipRect.Bottom - Y;
-    if HardwareRenderingEnabled then
-      DrawColoredRect(X, Y, Width, Height, 0, 255, True, @ClipRect)
-    else
-      Ex_OKGR_Fill_WORD(
-          AddPointerOffset(ScreenRenderBuffer.GetPixels, ScreenRenderBuffer.PitchBytes * Y + X * 2),
-          ScreenRenderBuffer.PitchBytes,
-          Width,
-          Height,
-          0
-      );
-  end
-  else
-  begin
-    if BackgroundBounds.Top > ClipRect.Top then
-    begin
-      X := ClipRect.Left;
-      Y := ClipRect.Top;
-      Width := ClipRect.Right - ClipRect.Left;
-      Height := BackgroundBounds.Top - ClipRect.Top;
-      if HardwareRenderingEnabled then
-        DrawColoredRect(X, Y, Width, Height, 0, 255, True, @ClipRect)
-      else
-        Ex_OKGR_Fill_WORD(
-            AddPointerOffset(ScreenRenderBuffer.GetPixels, ScreenRenderBuffer.PitchBytes * Y + X * 2),
-            ScreenRenderBuffer.PitchBytes,
-            Width,
-            Height,
-            0
-        );
-    end;
-    if BackgroundBounds.Bottom < ClipRect.Bottom then
-    begin
-      X := ClipRect.Left;
-      Y := BackgroundBounds.Bottom;
-      Width := ClipRect.Right - ClipRect.Left;
-      Height := ClipRect.Bottom - BackgroundBounds.Bottom;
-      if HardwareRenderingEnabled then
-        DrawColoredRect(X, Y, Width, Height, 0, 255, True, @ClipRect)
-      else
-        Ex_OKGR_Fill_WORD(
-            AddPointerOffset(ScreenRenderBuffer.GetPixels, ScreenRenderBuffer.PitchBytes * Y + X * 2),
-            ScreenRenderBuffer.PitchBytes,
-            Width,
-            Height,
-            0
-        );
-    end;
-    if BackgroundBounds.Left > ClipRect.Left then
-    begin
-      X := ClipRect.Left;
-      Y := BackgroundBounds.Top;
-      if Y < ClipRect.Top then
-        Y := ClipRect.Top;
-      Width := BackgroundBounds.Left - ClipRect.Left;
-      Height := BackgroundBounds.Bottom;
-      if Height > ClipRect.Bottom then
-        Height := ClipRect.Bottom;
-      Height := Height - Y;
-      if HardwareRenderingEnabled then
-        DrawColoredRect(X, Y, Width, Height, 0, 255, True, @ClipRect)
-      else
-        Ex_OKGR_Fill_WORD(
-            AddPointerOffset(ScreenRenderBuffer.GetPixels, ScreenRenderBuffer.PitchBytes * Y + X * 2),
-            ScreenRenderBuffer.PitchBytes,
-            Width,
-            Height,
-            0
-        );
-    end;
-    if BackgroundBounds.Right < ClipRect.Right then
-    begin
-      X := BackgroundBounds.Right;
-      Y := BackgroundBounds.Top;
-      if Y < ClipRect.Top then
-        Y := ClipRect.Top;
-      Width := ClipRect.Right - BackgroundBounds.Right;
-      Height := BackgroundBounds.Bottom;
-      if Height > ClipRect.Bottom then
-        Height := ClipRect.Bottom;
-      Height := Height - Y;
-      if HardwareRenderingEnabled then
-        DrawColoredRect(X, Y, Width, Height, 0, 255, True, @ClipRect)
-      else
-        Ex_OKGR_Fill_WORD(
-            AddPointerOffset(ScreenRenderBuffer.GetPixels, ScreenRenderBuffer.PitchBytes * Y + X * 2),
-            ScreenRenderBuffer.PitchBytes,
-            Width,
-            Height,
-            0
-        );
-    end;
-    Data := AcquireCachedGai(BackgroundCache);
-    try
-      for I := 0 to Data.GetFrameCount - 1 do
-      begin
-        Frame := Data.LoadFrameGi(I);
-        Bounds := Frame.GetBoundsRect;
-        Inc(Bounds.Left, BackgroundBounds.Left);
-        Inc(Bounds.Top, BackgroundBounds.Top);
-        Inc(Bounds.Right, BackgroundBounds.Left);
-        Inc(Bounds.Bottom, BackgroundBounds.Top);
-        if IntersectRects(Intersection, ClipRect, Bounds) then
-        begin
-          if HardwareRenderingEnabled then
-            DrawTexture(Data.GetOrCreateFrameSurface(I), Bounds.Left, Bounds.Top, 255, RgbWhite, @Intersection, False, False)
-          else
-            Frame.DrawToGraphBuf(ScreenRenderBuffer, Bounds.Left, Bounds.Top, Intersection, 0, 255);
-        end;
-      end;
-    finally
-      BackgroundCache.Release;
-    end;
-  end;
-end;
-
-procedure TStarFieldGI.PrepareFrameDraw;
-var
-  Pixel: PStarFieldPixel;
   I: Integer;
-  Buffer: Pointer;
+  Data: TCGaiEC;
+  Visible: TRect;
+
+  procedure FillBlack(X, Y, Right, Bottom: Integer);
+  begin
+    if (X >= Right) or (Y >= Bottom) then
+      Exit;
+    DrawColoredRect(X, Y, Right - X, Bottom - Y, 0, 255, True, @ClipRect);
+  end;
+
 begin
-  if not HardwareRenderingEnabled then
-    if BGImage then
-      if BackgroundCache.CacheKey <> '' then
-      begin
-        Buffer := ScreenRenderBuffer.GetPixels;
-        Pixel := Pixels;
-        for I := 0 to PixelCount - 1 do
-        begin
-          Pixel.SavedPixel := ReadWordEC(AddPointerOffset(Buffer, Pixel.ByteOffset));
-          Pixel := AddPointerOffset(Pixel, SizeOf(TStarFieldPixel));
-        end;
-      end;
+  if not BGImage or (BackgroundCache.CacheKey = '') or not IntersectRects(Visible, ClipRect, BackgroundBounds) then
+  begin
+    FillBlack(ClipRect.Left, ClipRect.Top, ClipRect.Right, ClipRect.Bottom);
+    Exit;
+  end;
+  FillBlack(ClipRect.Left, ClipRect.Top, ClipRect.Right, Visible.Top);
+  FillBlack(ClipRect.Left, Visible.Bottom, ClipRect.Right, ClipRect.Bottom);
+  FillBlack(ClipRect.Left, Visible.Top, Visible.Left, Visible.Bottom);
+  FillBlack(Visible.Right, Visible.Top, ClipRect.Right, Visible.Bottom);
+  Data := AcquireCachedGai(BackgroundCache);
+  try
+    for I := 0 to Data.GetFrameCount - 1 do
+      Data.DrawFrame(I, BackgroundBounds.Left, BackgroundBounds.Top, Visible);
+  finally
+    BackgroundCache.Release;
+  end;
 end;
 
 procedure TStarFieldGI.DrawUpdateRects(ClipRect: TRect);
@@ -506,41 +325,22 @@ end;
 procedure TStarFieldGI.Draw(ClipRect: TRect);
 var
   Pixel: PStarFieldPixel;
-  Buffer: Pointer;
   Count: Integer;
 begin
+  if ViewDirty then
+  begin
+    RebuildProjectedPixels;
+    ViewDirty := False;
+  end;
   Pixel := Pixels;
   Count := PixelCount;
-  if HardwareRenderingEnabled then
+  while Count > 0 do
   begin
-    while Count > 0 do
-    begin
-      QueueDrawPoint(Pixel.Position.X, Pixel.Position.Y, Color565ToArgb(Pixel.Color), 255);
-      Pixel := AddPointerOffset(Pixel, SizeOf(TStarFieldPixel));
-      Dec(Count);
-    end;
-    FlushDrawPoints(nil);
-  end
-  else
-  begin
-    Buffer := ScreenRenderBuffer.GetPixels;
-    while Count > 0 do
-    begin
-      WriteWordEC(AddPointerOffset(Buffer, Pixel.ByteOffset), Pixel.Color);
-      Pixel := AddPointerOffset(Pixel, SizeOf(TStarFieldPixel));
-      Dec(Count);
-    end;
+    QueueDrawPoint(Pixel.Position.X, Pixel.Position.Y, Color565ToArgb(Pixel.Color), 255);
+    Pixel := AddPointerOffset(Pixel, SizeOf(TStarFieldPixel));
+    Dec(Count);
   end;
-end;
-
-procedure TStarFieldGI.CommitFrameDraw;
-begin
-  if not HardwareRenderingEnabled then
-  begin
-    PreviousPixelCount := PixelCount;
-    System.Move(Pointer(Pixels)^, Pointer(PreviousPixels)^, PreviousPixelCount * SizeOf(TStarFieldPixel));
-    PreviousBackgroundBounds := BackgroundBounds;
-  end;
+  FlushDrawPoints(nil);
 end;
 
 end.

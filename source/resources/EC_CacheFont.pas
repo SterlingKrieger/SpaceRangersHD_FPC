@@ -6,7 +6,7 @@ interface
 
 uses
   Classes,
-  Direct3D9,
+  GameGraphics,
   EC_Buf,
   EC_Cache,
   EC_Str,
@@ -89,7 +89,6 @@ type
     MaxGlyphAdvance: Integer;
     GlyphLookup: PFontGlyphLookupEC;
     DefaultColor: Cardinal;
-    UseARGBColors: Boolean;
     ColorTagsEnabled: Boolean;
     ObjectCount: Integer;
     ObjectCapacity: Integer;
@@ -109,17 +108,7 @@ type
     function GetGlyphAdvance(CharCode: WideChar): Integer; cdecl;
     function HasGlyph(CharCode: WideChar): Boolean;
     procedure WrapTaggedTextIntoLines(Lines: TStringsEC; const Text: WideString; MaxWidth: Integer);
-    procedure DrawTaggedText16(Destination: Pointer; PitchBytes: Integer; X: Integer; Y: Integer; const Text: WideString; ClipRect: TRect);
     procedure DrawTaggedText32(Destination: Pointer; PitchBytes: Integer; X: Integer; Y: Integer; const Text: WideString; ClipRect: TRect);
-    procedure DrawJustifiedTaggedText16(
-        Destination: Pointer;
-        PitchBytes: Integer;
-        X: Integer;
-        Y: Integer;
-        const Text: WideString;
-        Width: Integer;
-        ClipRect: TRect
-    );
     procedure DrawJustifiedTaggedText32(
         Destination: Pointer;
         PitchBytes: Integer;
@@ -155,7 +144,7 @@ type
         AlignY: Integer;
         WordWrap: Boolean;
         ActualSize: PPoint;
-        var Texture: IDirect3DTexture9
+        var Texture: IGameImage
     );
   end;
 
@@ -202,22 +191,8 @@ begin
 end;
 
 procedure TCFontControlEC.QueueLoadIfMissing(PendingLoads: TList);
-var
-  Control: TCFontControlEC;
 begin
-  if RetainCount > 0 then
-    Exit;
-  if BoundData <> nil then
-    Exit;
-  if HasEmptyCacheKey then
-    Exit;
-  if GlobalCache.FindDataByKeyAndClass(CacheKey, TCFontEC) = nil then
-  begin
-    Control := TCFontControlEC.Create;
-    GlobalCache.ResetControl(Control);
-    Control.SetCacheKey(CacheKey);
-    PendingLoads.Add(Control);
-  end;
+  QueueMissingData(PendingLoads, TCFontEC);
 end;
 
 function TCFontControlEC.CreateData: TCacheDataEC;
@@ -229,7 +204,6 @@ function AcquireCachedFont(Control: TCacheControlEC): TCFontEC;
 begin
   Result := Control.AcquireDataFromConfig(TCFontEC) as TCFontEC;
   Result.ClearColorStack;
-  Result.UseARGBColors := False;
   Result.ColorTagsEnabled := True;
 end;
 
@@ -577,137 +551,6 @@ begin
   ObjectCount := SavedObjectCount;
 end;
 
-procedure TCFontEC.DrawTaggedText16(Destination: Pointer; PitchBytes, X, Y: Integer; const Text: WideString; ClipRect: TRect);
-var
-  Index, GlyphIndex, CharCount, TokenLength, PosX: Integer;
-  Ch: WideChar;
-  Glyph: PAftGlyphEC;
-  ObjectIndex, SavedObjectCount, Top, Bottom, MiddleY, FieldWidth, Alignment: Integer;
-  Clip: TRect;
-begin
-  Top := 999999999;
-  Bottom := -999999999;
-  SavedObjectCount := ObjectCount;
-  Clip.Left := ClipRect.Left;
-  Clip.Top := ClipRect.Top;
-  Clip.Right := ClipRect.Right - 1;
-  Clip.Bottom := ClipRect.Bottom - 1;
-  CharCount := Length(Text);
-  if CharCount < 1 then
-    Exit;
-  Index := 0;
-  PosX := 0;
-  FieldWidth := -1;
-  while Index < CharCount do
-  begin
-    Ch := Text[Index + 1];
-    Inc(Index);
-    TokenLength := GetTaggedTextTokenLength(PWideChar(Text) + Index - 1, CharCount - Index + 1);
-    if TokenLength > 0 then
-    begin
-      ApplyColorTag(PWideChar(Text) + Index - 1, CharCount - Index + 1);
-      ParseTabTagAndAdjustX(PWideChar(Text) + Index - 1, CharCount - Index + 1, PosX);
-      ParseAlignTagAndAdjustX(PWideChar(Text) + Index - 1, CharCount - Index + 1, PosX);
-      if ParseObjectTagCached(PWideChar(Text) + Index - 1, CharCount - Index + 1, ObjectIndex) > 0 then
-      begin
-        Objects[ObjectIndex].X := X + PosX;
-        Inc(PosX, Objects[ObjectIndex].Width);
-      end
-      else if MatchFixTag(PWideChar(Text) + Index - 1, CharCount - Index + 1) > 0 then
-        Inc(FixedWidthDepth)
-      else if MatchFixEndTag(PWideChar(Text) + Index - 1, CharCount - Index + 1) > 0 then
-        FixedWidthDepth := Max(FixedWidthDepth - 1, 0)
-      else if (FieldWidth < 0) and (ParseFormatTag(PWideChar(Text) + Index - 1, CharCount - Index + 1, FieldWidth, Alignment) > 0) then
-      begin
-        Index := Index + TokenLength - 1;
-        Dec(FieldWidth, CountVisibleTaggedCharsUntilFormatEnd(PWideChar(Text) + Index, CharCount - Index));
-        if FieldWidth > 0 then
-        begin
-          if Alignment = 0 then
-          begin
-            if FixedWidthDepth > 0 then
-              PosX := PosX + MaxGlyphAdvance * (FieldWidth shr 1)
-            else
-              PosX := PosX + GetGlyphAdvance(' ') * (FieldWidth shr 1);
-            FieldWidth := FieldWidth - (FieldWidth shr 1);
-          end
-          else if Alignment > 0 then
-          begin
-            if FixedWidthDepth > 0 then
-              PosX := PosX + MaxGlyphAdvance * FieldWidth
-            else
-              PosX := PosX + GetGlyphAdvance(' ') * FieldWidth;
-            FieldWidth := -1;
-          end;
-        end
-        else
-          FieldWidth := -1;
-        Continue;
-      end
-      else if MatchFormatEndTag(PWideChar(Text) + Index - 1, CharCount - Index + 1) > 0 then
-      begin
-        if FieldWidth > 0 then
-        begin
-          if FixedWidthDepth > 0 then
-            PosX := PosX + MaxGlyphAdvance * FieldWidth
-          else
-            PosX := PosX + GetGlyphAdvance(' ') * FieldWidth;
-          FieldWidth := -1;
-        end;
-      end;
-      Index := Index + TokenLength - 1;
-      Continue;
-    end;
-    GlyphIndex := ReadWordEC(AddPointerOffset(GlyphLookup, Ord(Ch) * 2));
-    if GlyphIndex = 0 then
-      Continue;
-    Glyph := AddPointerOffset(Glyphs, (GlyphIndex - 1) * SizeOf(TAftGlyphEC));
-    if Glyph.OpaqueMaskPlane.DataOffset <> 0 then
-    begin
-      if Y + Glyph.OpaqueMaskPlane.Top < Top then
-        Top := Y + Glyph.OpaqueMaskPlane.Top;
-      if Y + Glyph.OpaqueMaskPlane.Top + Glyph.OpaqueMaskPlane.Height > Bottom then
-        Bottom := Y + Glyph.OpaqueMaskPlane.Top + Glyph.OpaqueMaskPlane.Height;
-      Ex_OKGR_MaskBuf_DrawClip_WORD(
-          Destination,
-          PitchBytes,
-          X + PosX + Glyph.OpaqueMaskPlane.Left,
-          Y + Glyph.OpaqueMaskPlane.Top,
-          AddPointerOffset(FontData, Glyph.OpaqueMaskPlane.DataOffset),
-          GetCurrentColor,
-          Clip
-      );
-    end;
-    if Glyph.AlphaMaskPlane.DataOffset <> 0 then
-    begin
-      if Y + Glyph.AlphaMaskPlane.Top < Top then
-        Top := Y + Glyph.AlphaMaskPlane.Top;
-      if Y + Glyph.AlphaMaskPlane.Top + Glyph.AlphaMaskPlane.Height > Bottom then
-        Bottom := Y + Glyph.AlphaMaskPlane.Top + Glyph.AlphaMaskPlane.Height;
-      Ex_OKGR_TransBuf_FillAlphaClip_16(
-          Destination,
-          PitchBytes,
-          X + PosX + Glyph.AlphaMaskPlane.Left,
-          Y + Glyph.AlphaMaskPlane.Top,
-          AddPointerOffset(FontData, Glyph.AlphaMaskPlane.DataOffset),
-          Clip,
-          GetCurrentColor
-      );
-    end;
-    if FixedWidthDepth > 0 then
-      PosX := PosX + MaxGlyphAdvance
-    else
-      PosX := PosX + Glyph.AdvanceA + Glyph.AdvanceB + Glyph.AdvanceC;
-  end;
-  if ObjectCount - SavedObjectCount > 0 then
-  begin
-    MiddleY := (Top + Bottom) div 2;
-    for Index := SavedObjectCount to ObjectCount - 1 do
-      if Objects[Index].VerticalMode = 0 then
-        Objects[Index].Y := MiddleY - Objects[Index].Height div 2;
-  end;
-end;
-
 procedure TCFontEC.DrawTaggedText32(Destination: Pointer; PitchBytes, X, Y: Integer; const Text: WideString; ClipRect: TRect);
 var
   Index, GlyphIndex, CharCount, TokenLength, PosX: Integer;
@@ -829,216 +672,6 @@ begin
       PosX := PosX + MaxGlyphAdvance
     else
       PosX := PosX + Glyph.AdvanceA + Glyph.AdvanceB + Glyph.AdvanceC;
-  end;
-  if ObjectCount - SavedObjectCount > 0 then
-  begin
-    MiddleY := (Top + Bottom) div 2;
-    for Index := SavedObjectCount to ObjectCount - 1 do
-      if Objects[Index].VerticalMode = 0 then
-        Objects[Index].Y := MiddleY - Objects[Index].Height div 2;
-  end;
-end;
-
-procedure TCFontEC.DrawJustifiedTaggedText16(
-    Destination: Pointer;
-    PitchBytes, X, Y: Integer;
-    const Text: WideString;
-    Width: Integer;
-    ClipRect: TRect
-);
-var
-  Character: WideChar;
-  Lookup: PFontGlyphLookupEC;
-  GlyphIndex: Integer;
-  GlyphBase, Glyph: PAftGlyphEC;
-  ContentWidth, CharCount, Index, SpaceCount: Integer;
-  SpaceWidth, PosX: Double;
-  Leading: Boolean;
-  TokenLength, ObjectIndex, SavedObjectCount, Top, Bottom, MiddleY, FieldWidth, Alignment, ParsedWidth, ParsedAlignment: Integer;
-  Clip: TRect;
-begin
-  Top := 999999999;
-  Bottom := -999999999;
-  SavedObjectCount := ObjectCount;
-  Clip.Left := ClipRect.Left;
-  Clip.Top := ClipRect.Top;
-  Clip.Right := ClipRect.Right - 1;
-  Clip.Bottom := ClipRect.Bottom - 1;
-  CharCount := Length(Text);
-  if CharCount < 1 then
-    Exit;
-  ContentWidth := 0;
-  SpaceCount := 0;
-  Leading := True;
-  Index := 0;
-  FieldWidth := -1;
-  ParsedWidth := -1;
-  while Index < CharCount do
-  begin
-    TokenLength := GetTaggedTextTokenLength(PWideChar(Text) + Index, CharCount - Index);
-    if TokenLength > 0 then
-    begin
-      if ParseObjectTagCached(PWideChar(Text) + Index, CharCount - Index, ObjectIndex) > 0 then
-      begin
-        Inc(ContentWidth, Objects[ObjectIndex].Width);
-        Leading := False;
-      end
-      else if MatchFixTag(PWideChar(Text) + Index, CharCount - Index) > 0 then
-        Inc(FixedWidthDepth)
-      else if MatchFixEndTag(PWideChar(Text) + Index, CharCount - Index) > 0 then
-        FixedWidthDepth := Max(FixedWidthDepth - 1, 0)
-      else if (FieldWidth < 0) and (ParseFormatTag(PWideChar(Text) + Index, CharCount - Index, ParsedWidth, ParsedAlignment) > 0) then
-      begin
-      end
-      else if MatchFormatEndTag(PWideChar(Text) + Index, CharCount - Index) > 0 then
-        ParsedWidth := -1;
-      Inc(Index, TokenLength);
-    end
-    else
-    begin
-      if (Text[Index + 1] <> ' ') or (FieldWidth > 0) or (FixedWidthDepth > 0) then
-      begin
-        if FixedWidthDepth > 0 then
-          Inc(ContentWidth, MaxGlyphAdvance)
-        else
-          Inc(ContentWidth, GetGlyphAdvance(Text[Index + 1]));
-        Leading := False;
-      end
-      else if Leading = True then
-        Inc(ContentWidth, GetGlyphAdvance(Text[Index + 1]))
-      else
-        Inc(SpaceCount);
-      Inc(Index);
-    end;
-  end;
-  if SpaceCount < 1 then
-  begin
-    DrawTaggedText16(Destination, PitchBytes, X, Y, Text, ClipRect);
-    Exit;
-  end;
-  SpaceWidth := (Width - ContentWidth) / SpaceCount;
-  if SpaceWidth < 2.0 then
-  begin
-    DrawTaggedText16(Destination, PitchBytes, X, Y, Text, ClipRect);
-    Exit;
-  end;
-  ObjectCount := SavedObjectCount;
-  Lookup := GlyphLookup;
-  GlyphBase := Glyphs;
-  PosX := X;
-  Leading := True;
-  Index := 0;
-  while Index < CharCount do
-  begin
-    Character := Text[Index + 1];
-    Inc(Index);
-    TokenLength := GetTaggedTextTokenLength(PWideChar(Text) + Index - 1, CharCount - Index + 1);
-    if TokenLength > 0 then
-    begin
-      ApplyColorTag(PWideChar(Text) + Index - 1, CharCount - Index + 1);
-      if ParseObjectTagCached(PWideChar(Text) + Index - 1, CharCount - Index + 1, ObjectIndex) > 0 then
-      begin
-        Objects[ObjectIndex].X := Trunc(PosX);
-        PosX := PosX + Objects[ObjectIndex].Width;
-        Leading := False;
-      end
-      else if MatchFixTag(PWideChar(Text) + Index - 1, CharCount - Index + 1) > 0 then
-        Inc(FixedWidthDepth)
-      else if MatchFixEndTag(PWideChar(Text) + Index - 1, CharCount - Index + 1) > 0 then
-        FixedWidthDepth := Max(FixedWidthDepth - 1, 0)
-      else if (FieldWidth < 0)
-          and (ParseFormatTag(PWideChar(Text) + Index - 1, CharCount - Index + 1, ParsedWidth, ParsedAlignment) > 0) then
-      begin
-        FieldWidth := ParsedWidth;
-        Alignment := ParsedAlignment;
-        Index := Index + TokenLength - 1;
-        Dec(FieldWidth, CountVisibleTaggedCharsUntilFormatEnd(PWideChar(Text) + Index, CharCount - Index));
-        if FieldWidth > 0 then
-        begin
-          if Alignment = 0 then
-          begin
-            if FixedWidthDepth > 0 then
-              PosX := PosX + MaxGlyphAdvance * (FieldWidth shr 1)
-            else
-              PosX := PosX + GetGlyphAdvance(' ') * (FieldWidth shr 1);
-            Dec(FieldWidth, FieldWidth shr 1);
-          end
-          else if Alignment > 0 then
-          begin
-            PosX := PosX + GetGlyphAdvance(' ') * FieldWidth;
-            FieldWidth := -1;
-          end;
-        end
-        else
-          FieldWidth := -1;
-        Continue;
-      end
-      else if MatchFormatEndTag(PWideChar(Text) + Index - 1, CharCount - Index + 1) > 0 then
-      begin
-        ParsedWidth := -1;
-        if FieldWidth > 0 then
-        begin
-          if FixedWidthDepth > 0 then
-            PosX := PosX + MaxGlyphAdvance * FieldWidth
-          else
-            PosX := PosX + GetGlyphAdvance(' ') * FieldWidth;
-          FieldWidth := -1;
-        end;
-      end;
-      Index := Index + TokenLength - 1;
-    end
-    else
-    begin
-      GlyphIndex := Lookup^[Ord(Character)];
-      if GlyphIndex <> 0 then
-      begin
-        Glyph := AddPointerOffset(GlyphBase, (GlyphIndex - 1) * SizeOf(TAftGlyphEC));
-        if Glyph.OpaqueMaskPlane.DataOffset <> 0 then
-        begin
-          if Y + Glyph.OpaqueMaskPlane.Top < Top then
-            Top := Y + Glyph.OpaqueMaskPlane.Top;
-          if Y + Glyph.OpaqueMaskPlane.Top + Glyph.OpaqueMaskPlane.Height > Bottom then
-            Bottom := Y + Glyph.OpaqueMaskPlane.Top + Glyph.OpaqueMaskPlane.Height;
-          Ex_OKGR_MaskBuf_DrawClip_WORD(
-              Destination,
-              PitchBytes,
-              Integer(Trunc(PosX)) + Glyph.OpaqueMaskPlane.Left,
-              Y + Glyph.OpaqueMaskPlane.Top,
-              AddPointerOffset(FontData, Glyph.OpaqueMaskPlane.DataOffset),
-              GetCurrentColor,
-              Clip
-          );
-        end;
-        if Glyph.AlphaMaskPlane.DataOffset <> 0 then
-        begin
-          if Y + Glyph.AlphaMaskPlane.Top < Top then
-            Top := Y + Glyph.AlphaMaskPlane.Top;
-          if Y + Glyph.AlphaMaskPlane.Top + Glyph.AlphaMaskPlane.Height > Bottom then
-            Bottom := Y + Glyph.AlphaMaskPlane.Top + Glyph.AlphaMaskPlane.Height;
-          Ex_OKGR_TransBuf_FillAlphaClip_16(
-              Destination,
-              PitchBytes,
-              Integer(Trunc(PosX)) + Glyph.AlphaMaskPlane.Left,
-              Y + Glyph.AlphaMaskPlane.Top,
-              AddPointerOffset(FontData, Glyph.AlphaMaskPlane.DataOffset),
-              Clip,
-              GetCurrentColor
-          );
-        end;
-        if (Character <> ' ') or (FieldWidth > 0) or (FixedWidthDepth > 0) then
-        begin
-          if FixedWidthDepth > 0 then
-            PosX := PosX + MaxGlyphAdvance
-          else
-            PosX := PosX + Glyph.AdvanceA + Glyph.AdvanceB + Glyph.AdvanceC;
-          Leading := False;
-        end
-        else if Leading = True then
-          PosX := PosX + Glyph.AdvanceA + Glyph.AdvanceB + Glyph.AdvanceC
-        else
-          PosX := PosX + SpaceWidth;
-      end;
-    end;
   end;
   if ObjectCount - SavedObjectCount > 0 then
   begin
@@ -1750,10 +1383,7 @@ begin
   if Text[Index] <> '>' then
     Exit;
   Result := Index + 1;
-  if not UseARGBColors then
-    Color := CurrentPixelFormat.PackRgbBytes(Red, Green, Blue)
-  else
-    Color := (Red shl 16) or (Green shl 8) or Blue or $FF000000;
+  Color := (Red shl 16) or (Green shl 8) or Blue or $FF000000;
 end;
 
 function TCFontEC.MatchColorEndTag(Text: PWideChar; CharCount: Integer): Integer;
@@ -1882,7 +1512,7 @@ procedure TCFontEC.RenderTaggedTextToTexture(
     Width, Height, AlignX, AlignY: Integer;
     WordWrap: Boolean;
     ActualSize: PPoint;
-    var Texture: IDirect3DTexture9
+    var Texture: IGameImage
 );
 var
   TopAdjustment, CurrentY: Integer;
@@ -1892,8 +1522,8 @@ var
   DrawX, DrawY: Integer;
   SavedColorTags, CenteredTabs: Boolean;
   ImageSize: TPoint;
-  Image: IDirect3DTexture9;
-  Locked: TD3DLockedRect;
+  Image: IGameImage;
+  Locked: TGamePixels;
   Clip: TRect;
 
   procedure ExtendGlyphColors;
@@ -1994,7 +1624,6 @@ begin
   try
     Lines := TStringsEC.Create;
     Lines.SetText(Text);
-    UseARGBColors := True;
     SavedColorTags := ColorTagsEnabled;
     ColorTagsEnabled := False;
     CenteredTabs := (AlignX = 1) and (Pos(WideString('<td='), Text) > 0);
@@ -2034,10 +1663,10 @@ begin
       Height := ImageSize.Y + 4;
     end;
     Clip := Classes.Rect(0, 0, Width, Height);
-    Image := GR_CreateTexture(Width, Height, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED);
+    Image := GR_CreateTexture(Width, Height, pfARGB8888);
     if Image = nil then
       RaiseWideMessage('draw text to texture 2');
-    Image.LockRect(0, Locked, nil, 0);
+    Image.Lock(Locked);
     ColorTagsEnabled := SavedColorTags;
     if not WordWrap then
     begin
@@ -2094,7 +1723,7 @@ begin
     end;
     if GameWindowUsesNativeRaster then
       ExtendGlyphColors;
-    Image.UnlockRect(0);
+    Image.Unlock;
   finally
     if Lines <> nil then
       Lines.Free;

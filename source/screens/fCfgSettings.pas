@@ -66,9 +66,7 @@ type
     procedure SetOptionValue(OptionName: WideString; Value: Integer);
     procedure FormatResolution(Sender: TCountBarGI);
     procedure FormatRobotResolution(Sender: TCountBarGI);
-    procedure FormatRobotFsaaSamples(Sender: TCountBarGI);
-    procedure PreviewBrightness(Sender: TCountBarGI);
-    procedure PreviewContrast(Sender: TCountBarGI);
+    procedure PreviewGamma(Sender: TCountBarGI);
     procedure FormatInteger(Sender: TCountBarGI);
     procedure FormatTurnSaveStep(Sender: TCountBarGI);
     procedure FormatForsageDeactivatePercent(Sender: TCountBarGI);
@@ -127,7 +125,6 @@ uses
   GI_Main,
   Robot,
   EC_File,
-  GR_DX,
   GR_Sound,
   fStarMap;
 
@@ -374,23 +371,20 @@ begin
   AddOptionLabel('ViewFollowShip', LocalizedText('FormCfgSettings.ViewFollowShip'), False);
   AddOptionChoice(1, LocalizedText('FormCfgSettings.Yes'), ViewFollowShip, False);
   AddOptionChoice(0, LocalizedText('FormCfgSettings.No'), not ViewFollowShip, False);
-  if HardwareRenderingEnabled then
-  begin
-    ValueLabel :=
-        AddOptionLabel(
-            'SpaceZoomPercent',
-            OptionCaption('SpaceZoomPercent', 'Space zoom: <Value>%', 'Масштаб в космосе: <Value>%'),
-            False
-        );
-    AddOptionSlider(ValueLabel, MinSpaceZoomPercent, MaxSpaceZoomPercent, SpaceZoomPercent, 1, FormatInteger);
-    AddOptionLabel(
-        'SpacePinchZoom',
-        OptionCaption('SpacePinchZoom', 'Pinch to zoom in space', 'Масштабирование двумя пальцами'),
-        False
-    );
-    AddOptionChoice(1, LocalizedText('FormCfgSettings.Yes'), SpacePinchZoom, False);
-    AddOptionChoice(0, LocalizedText('FormCfgSettings.No'), not SpacePinchZoom, False);
-  end;
+  ValueLabel :=
+      AddOptionLabel(
+          'SpaceZoomPercent',
+          OptionCaption('SpaceZoomPercent', 'Space zoom: <Value>%', 'Масштаб в космосе: <Value>%'),
+          False
+      );
+  AddOptionSlider(ValueLabel, MinSpaceZoomPercent, MaxSpaceZoomPercent, SpaceZoomPercent, 1, FormatInteger);
+  AddOptionLabel(
+      'SpacePinchZoom',
+      OptionCaption('SpacePinchZoom', 'Pinch to zoom in space', 'Масштабирование двумя пальцами'),
+      False
+  );
+  AddOptionChoice(1, LocalizedText('FormCfgSettings.Yes'), SpacePinchZoom, False);
+  AddOptionChoice(0, LocalizedText('FormCfgSettings.No'), not SpacePinchZoom, False);
   AddOptionLabel('ViewPathLength', LocalizedText('FormCfgSettings.ViewPathLength'), False);
   AddOptionChoice(1, LocalizedText('FormCfgSettings.Yes'), ViewPathLength, False);
   AddOptionChoice(0, LocalizedText('FormCfgSettings.No'), not ViewPathLength, False);
@@ -429,7 +423,7 @@ begin
   if AltResolutionSwitch or GameWindowUsesRenderResolution then
   begin
     AddOptionLabel('Resolution', LocalizedText('FormCfgSettings.Resolution'), True);
-    I := GameDisplayModeCount - 1;
+    I := High(GameDisplayModes);
     while I >= 0 do
     begin
       with GameDisplayModes[I] do
@@ -453,7 +447,7 @@ begin
   else
   begin
     ValueLabel := AddOptionLabel('Resolution', LocalizedText('FormCfgSettings.Resolution'), False);
-    AddOptionSlider(ValueLabel, 0, GameDisplayModeCount - 1, SelectedGameDisplayMode, 1, FormatResolution);
+    AddOptionSlider(ValueLabel, 0, High(GameDisplayModes), SelectedGameDisplayMode, 1, FormatResolution);
   end;
   AddOptionLabel('VSync', LocalizedText('FormCfgSettings.VSync'), False);
   AddOptionChoice(1, LocalizedText('FormCfgSettings.Yes'), VSyncEnabled, False);
@@ -463,18 +457,6 @@ begin
     AddOptionLabel('Window', LocalizedText('FormCfgSettings.Window'), False);
     AddOptionChoice(1, LocalizedText('FormCfgSettings.Yes'), WindowedModeRequested, False);
     AddOptionChoice(0, LocalizedText('FormCfgSettings.No'), not WindowedModeRequested, False);
-  end;
-  if AlternateViewportEnabled and not GameWindowUsesNativeRaster then
-  begin
-    AddOptionLabel('RenderMode', LocalizedText('FormCfgSettings.RenderMode'), False);
-    AddOptionChoice(1, LocalizedText('FormCfgSettings.RenderMode1'), ScaleViewportToWindow, False);
-    AddOptionChoice(0, LocalizedText('FormCfgSettings.RenderMode2'), not ScaleViewportToWindow, False);
-  end;
-  if not AlternateViewportEnabled then
-  begin
-    AddOptionLabel('HardwareRender', LocalizedText('FormCfgSettings.HardwareRender'), False);
-    AddOptionChoice(1, LocalizedText('FormCfgSettings.Yes'), HardwareRenderingRequested, False);
-    AddOptionChoice(0, LocalizedText('FormCfgSettings.No'), not HardwareRenderingRequested, False);
   end;
   AddOptionLabel('UseTablesForGov', LocalizedText('FormCfgSettings.UseTablesForGov'), True);
   AddOptionChoice(1, LocalizedText('FormCfgSettings.Yes'), UseTablesForGov, False);
@@ -493,9 +475,9 @@ begin
   AddOptionChoice(2, LocalizedText('FormCfgSettings.FontSizeBig'), FontQuest = 2, False);
   AddOptionChoice(3, LocalizedText('FormCfgSettings.FontSizeLarge'), FontQuest >= 3, False);
   ValueLabel := AddOptionLabel('Brightness', LocalizedText('FormCfgSettings.Brightness'), False);
-  AddOptionSlider(ValueLabel, 0, 100, Round(DisplayBrightness * 50.0 + 50.0), 1, PreviewBrightness);
+  AddOptionSlider(ValueLabel, 0, 100, Round(DisplayBrightness * 50.0 + 50.0), 1, PreviewGamma);
   ValueLabel := AddOptionLabel('Contrast', LocalizedText('FormCfgSettings.Contrast'), False);
-  AddOptionSlider(ValueLabel, 0, 100, Round(DisplayContrast * 50.0 + 50.0), 1, PreviewContrast);
+  AddOptionSlider(ValueLabel, 0, 100, Round(DisplayContrast * 50.0 + 50.0), 1, PreviewGamma);
   AddOptionLabel('Intro', LocalizedText('FormCfgSettings.Intro'), False);
   AddOptionChoice(1, LocalizedText('FormCfgSettings.Yes'), not SkipIntro, not IsInstallFeatureEnabled('Video'));
   AddOptionChoice(0, LocalizedText('FormCfgSettings.No'), SkipIntro, False);
@@ -616,7 +598,7 @@ begin
   if AltResolutionSwitch or GameWindowUsesRenderResolution then
   begin
     AddOptionLabel('RobotResolution', LocalizedText('FormCfgSettings.Resolution'), True);
-    I := RobotDisplayModeCount - 1;
+    I := High(RobotDisplayModes);
     while I >= 0 do
     begin
       with RobotDisplayModes[I] do
@@ -630,21 +612,13 @@ begin
   else
   begin
     ValueLabel := AddOptionLabel('RobotResolution', LocalizedText('FormCfgSettings.Resolution'), False);
-    AddOptionSlider(ValueLabel, 0, RobotDisplayModeCount - 1, SelectedRobotDisplayMode, 1, FormatRobotResolution);
+    AddOptionSlider(ValueLabel, 0, High(RobotDisplayModes), SelectedRobotDisplayMode, 1, FormatRobotResolution);
   end;
   AddOptionLabel('RobotVSync', LocalizedText('FormCfgSettings.VSync'), False);
   AddOptionChoice(1, LocalizedText('FormCfgSettings.Yes'), RobotVSync, False);
   AddOptionChoice(0, LocalizedText('FormCfgSettings.No'), not RobotVSync, False);
-  if SupportedMultiSampleCount > 1 then
-  begin
-    ValueLabel := AddOptionLabel('RobotFSAASamples', LocalizedText('FormCfgSettings.RobotFSAA'), False);
-    AddOptionSlider(ValueLabel, 0, SupportedMultiSampleCount - 1, GetRobotMultiSampleIndex, 1, FormatRobotFsaaSamples);
-  end;
-  if Integer(MaximumAnisotropy) > 0 then
-  begin
-    ValueLabel := AddOptionLabel('RobotAnisotropy', LocalizedText('FormCfgSettings.RobotAnisotropy'), False);
-    AddOptionSlider(ValueLabel, 0, MaximumAnisotropy, RobotAnisotropy, 1, FormatInteger);
-  end;
+  ValueLabel := AddOptionLabel('RobotAnisotropy', LocalizedText('FormCfgSettings.RobotAnisotropy'), False);
+  AddOptionSlider(ValueLabel, 0, 1, RobotAnisotropy, 1, FormatInteger);
   ValueLabel := AddOptionLabel('RobotMaxDistance', LocalizedText('FormCfgSettings.RobotMaxDistance'), False);
   AddOptionSlider(ValueLabel, 0, 100, RobotMaxDistance, 1, FormatInteger);
   ValueLabel := AddOptionLabel('RobotBrightness', LocalizedText('FormCfgSettings.Brightness'), False);
@@ -703,6 +677,8 @@ end;
 
 procedure TfCfgSettings.OnClose;
 begin
+  // Only Apply updates these values. Discard any outstanding preview on every exit.
+  ApplyGammaRamp(DisplayBrightness, DisplayContrast);
   if Galaxy <> nil then
     Galaxy.CheckIntegrityChecksum(132);
   if ModeLeaveTimer <> nil then
@@ -1040,6 +1016,7 @@ var
   Slider: TCountBarGI;
 begin
   Slider := TCountBarGI.Create(GroupPanels[BuildGroupIndex]);
+  Slider.TouchInteraction := tiHorizontalDrag;
   Slider.SetPositionModeW(False);
   if GiResourceVariant = 2 then
     Slider.SetSize(Classes.Point(199, 20))
@@ -1218,49 +1195,11 @@ begin
   end;
 end;
 
-procedure TfCfgSettings.FormatRobotFsaaSamples(Sender: TCountBarGI);
-var
-  Index: Integer;
-  ValueLabel: TLabelGI;
-begin
-  if Sender.UserIndex <> 0 then
-  begin
-    ValueLabel := TLabelGI(Sender.UserIndex);
-    Index := Sender.Position;
-    ValueLabel.SetText(
-        ReplaceColoredToken(ValueLabel.HelpText, '<Value>', WideString(IntToStr(SupportedMultiSamples[Index])), TextHighlightColorTag)
-    );
-  end;
-end;
-
-procedure TfCfgSettings.PreviewBrightness(Sender: TCountBarGI);
-var
-  ValueLabel: TLabelGI;
+procedure TfCfgSettings.PreviewGamma(Sender: TCountBarGI);
 begin
   if HasOptionValue('Contrast') and HasOptionValue('Brightness') then
-  begin
     ApplyGammaRamp((GetOptionValue('Brightness') - 50) / 50.0, (GetOptionValue('Contrast') - 50) / 50.0);
-  end;
-  if Sender.UserIndex <> 0 then
-  begin
-    ValueLabel := TLabelGI(Sender.UserIndex);
-    ValueLabel.SetText(ReplaceColoredToken(ValueLabel.HelpText, '<Value>', WideString(IntToStr(Sender.Position)), TextHighlightColorTag));
-  end;
-end;
-
-procedure TfCfgSettings.PreviewContrast(Sender: TCountBarGI);
-var
-  ValueLabel: TLabelGI;
-begin
-  if HasOptionValue('Contrast') and HasOptionValue('Brightness') then
-  begin
-    ApplyGammaRamp((GetOptionValue('Brightness') - 50) / 50.0, (GetOptionValue('Contrast') - 50) / 50.0);
-  end;
-  if Sender.UserIndex <> 0 then
-  begin
-    ValueLabel := TLabelGI(Sender.UserIndex);
-    ValueLabel.SetText(ReplaceColoredToken(ValueLabel.HelpText, '<Value>', WideString(IntToStr(Sender.Position)), TextHighlightColorTag));
-  end;
+  FormatInteger(Sender);
 end;
 
 procedure TfCfgSettings.FormatInteger(Sender: TCountBarGI);
@@ -1955,13 +1894,10 @@ begin
   UserSettingsConfig.SetOrAddParam('RightClickOnShip', WideString(IntToStr(RightClickOnShip)));
   ViewFollowShip := Boolean(GetOptionValue('ViewFollowShip'));
   UserSettingsConfig.SetOrAddParam('ViewFollowShip', BoolToWideString(ViewFollowShip));
-  if HardwareRenderingEnabled then
-  begin
-    SpaceZoomPercent := GetOptionValue('SpaceZoomPercent');
-    UserSettingsConfig.SetOrAddParam('SpaceZoomPercent', WideString(IntToStr(SpaceZoomPercent)));
-    SpacePinchZoom := Boolean(GetOptionValue('SpacePinchZoom'));
-    UserSettingsConfig.SetOrAddParam('SpacePinchZoom', BoolToWideString(SpacePinchZoom));
-  end;
+  SpaceZoomPercent := GetOptionValue('SpaceZoomPercent');
+  UserSettingsConfig.SetOrAddParam('SpaceZoomPercent', WideString(IntToStr(SpaceZoomPercent)));
+  SpacePinchZoom := Boolean(GetOptionValue('SpacePinchZoom'));
+  UserSettingsConfig.SetOrAddParam('SpacePinchZoom', BoolToWideString(SpacePinchZoom));
   ViewPathLength := Boolean(GetOptionValue('ViewPathLength'));
   UserSettingsConfig.SetOrAddParam('ViewPathLength', BoolToWideString(ViewPathLength));
   ActionDoubleClick := Boolean(GetOptionValue('ActionDoubleClick'));
@@ -2015,7 +1951,6 @@ begin
   DisplayContrast := (GetOptionValue('Contrast') - 50) / 50.0;
   UserSettingsConfig.SetOrAddParam('Brightness', WideString(Format('%.2f', [DisplayBrightness])));
   UserSettingsConfig.SetOrAddParam('Contrast', WideString(Format('%.2f', [DisplayContrast])));
-  ApplyGammaRamp(DisplayBrightness, DisplayContrast);
   if Boolean(GetOptionValue('VSync')) <> VSyncEnabled then
   begin
     ResetNeeded := True;
@@ -2031,22 +1966,6 @@ begin
       RestartNeeded := True;
     WindowedModeRequested := Boolean(GetOptionValue('Window'));
     UserSettingsConfig.SetOrAddParam('Window', BoolToWideString(WindowedModeRequested));
-  end;
-  if AlternateViewportEnabled and not GameWindowUsesNativeRaster and (Boolean(GetOptionValue('RenderMode')) <> ScaleViewportToWindow) then
-  begin
-    RestartNeeded := True;
-    ScaleViewportToWindow := Boolean(GetOptionValue('RenderMode'));
-    UserSettingsConfig.SetOrAddParam('RenderModeScale', BoolToWideString(ScaleViewportToWindow));
-  end;
-  if not AlternateViewportEnabled and (Boolean(GetOptionValue('HardwareRender')) <> HardwareRenderingRequested) then
-  begin
-    HardwareRenderingRequested := not HardwareRenderingRequested;
-    UserSettingsConfig.SetOrAddParam('HardwareRender', BoolToWideString(HardwareRenderingRequested));
-    HardwareRenderingEnabled :=
-        HardwareRenderingRequested
-            and (not RunningUnderWine
-                or ((UserSettingsConfig.CountParams('AllowHardwareRenderUnderWine') <> 0)
-                    and ParseEnabledNameGI(TrimWideString(UserSettingsConfig.GetParamByPathOrMarker('AllowHardwareRenderUnderWine')))));
   end;
   ShowSystemMouse := GameWindowHasSystemCursor and Boolean(GetOptionValue('SoftwareCursor'));
   UserSettingsConfig.SetOrAddParam('ShowSystemMouse', BoolToWideString(ShowSystemMouse));
@@ -2156,16 +2075,8 @@ begin
   );
   RobotVSync := Boolean(GetOptionValue('RobotVSync'));
   UserSettingsConfig.SetOrAddParam('RobotVSync', BoolToWideString(RobotVSync));
-  if SupportedMultiSampleCount > 1 then
-  begin
-    RobotFSAASamples := SupportedMultiSamples[GetOptionValue('RobotFSAASamples')];
-    UserSettingsConfig.SetOrAddParam('RobotFSAASamples', WideString(IntToStr(RobotFSAASamples)));
-  end;
-  if Integer(MaximumAnisotropy) > 0 then
-  begin
-    RobotAnisotropy := GetOptionValue('RobotAnisotropy');
-    UserSettingsConfig.SetOrAddParam('RobotAnisotropy', WideString(IntToStr(RobotAnisotropy)));
-  end;
+  RobotAnisotropy := GetOptionValue('RobotAnisotropy');
+  UserSettingsConfig.SetOrAddParam('RobotAnisotropy', WideString(IntToStr(RobotAnisotropy)));
   RobotMaxDistance := GetOptionValue('RobotMaxDistance');
   UserSettingsConfig.SetOrAddParam('RobotMaxDistance', WideString(IntToStr(RobotMaxDistance)));
   RobotBrightness := (GetOptionValue('RobotBrightness') - 50) / 50.0;
@@ -2221,7 +2132,7 @@ begin
     while ShowGameCursor(False) >= 0 do
       ;
   if ResetNeeded and not RestartNeeded then
-    GR_DXReset;
+    ResetGameRenderer;
   if not RestartNeeded then
     RequestedScreenId := SettingsReturnScreenId
   else
@@ -2229,8 +2140,6 @@ begin
     RequestedScreenId := screenNone;
     PostLoadScreenId := SettingsReturnScreenId;
   end;
-  if not HardwareRenderingEnabled then
-    ReleaseAllTextureSurfaces;
   RequestClose(1);
 end;
 {$I+}

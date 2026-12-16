@@ -20,8 +20,6 @@ type
 
   PointerToTGaiSequenceTableHeader = ^TGaiSequenceTableHeader;
 
-  PointerToTgiClipRectDiskGR = ^TgiClipRectDiskGR;
-
   PointerToTgiHeaderGR = ^TgiHeaderGR;
 
   PointerToTgiPlaneGR = ^TgiPlaneGR;
@@ -97,15 +95,6 @@ type
 
   PgiPlaneGR = PointerToTgiPlaneGR;
 
-  TgiClipRectDiskGR = packed record
-    Left: Word;
-    Top: Word;
-    Bottom: Word;
-    Right: Word;
-  end;
-
-  PgiClipRectDiskGR = PointerToTgiClipRectDiskGR;
-
   TgiGR = class(TObjectEx)
     Data: Pointer;
     DataSize: Integer;
@@ -115,6 +104,7 @@ type
     destructor Destroy; override;
     procedure ClearData;
     function IsEmpty: Boolean;
+    procedure LoadFrameBytes(BufferPtr: Pointer; ByteCount: Integer);
     procedure LoadRawGiBytes(BufferPtr: Pointer; ByteCount: Integer);
     procedure LoadRawGiFromBuffer(SourceBuffer: TBufEC);
     procedure LoadCompressedGiBytes(BufferPtr: Pointer; ByteCount: Integer);
@@ -123,10 +113,8 @@ type
     function GetTopLeft: TPoint;
     function GetFormat: Integer;
     function GetPlane(PlaneIndex: Integer): PgiPlaneGR;
-    function GetClipRectCount: Integer;
-    function GetClipRect(RectIndex: Integer): TRect;
-    procedure BuildPalettedFormat4ColorCache;
-    procedure DrawToGraphBuf(GraphBuf: TGraphBufGR; X: Integer; Y: Integer; DrawRect: TRect; BlendMode: Byte; Alpha: Byte);
+    procedure DrawTo565(Dest: Pointer; Pitch, X, Y: Integer; const Clip: TRect);
+    function HitTest16(X, Y: Integer): Boolean;
     procedure DecodeToGraphBuf(GraphBuf: TGraphBufGR; Keep16BitPixels: Boolean);
     procedure DecodeRawRegion(
         Destination: Pointer;
@@ -137,12 +125,11 @@ type
         Height: Integer;
         Keep16BitPixels: Boolean
     );
-    procedure DecodeToPixels(Destination: Pointer; PitchBytes: Integer; Width: Integer; Height: Integer; Keep16BitPixels: Boolean);
+    procedure DecodeFrame(Canvas: TGraphBufGR; const Origin: TPoint);
+    procedure DecodeToPixels(Destination: Pointer; PitchBytes: Integer; Keep16BitPixels: Boolean);
     procedure CreateFromGraphBuf(GraphBuf: TGraphBufGR; StorageMode: Integer);
     procedure CreateFormat2FromGraphBuf(GraphBuf: TGraphBufGR; TopLeft: TPoint);
   end;
-
-procedure PrepareRawGiColorCache(Data: Pointer);
 
 implementation
 
@@ -179,6 +166,18 @@ end;
 function TgiGR.IsEmpty: Boolean;
 begin
   Result := Header = nil;
+end;
+
+procedure TgiGR.LoadFrameBytes(BufferPtr: Pointer; ByteCount: Integer);
+begin
+  if (BufferPtr = nil) or (ByteCount < 2) then
+    ClearData
+  else if ReadWordEC(BufferPtr) = $4C5A then
+    LoadCompressedGiBytes(BufferPtr, ByteCount)
+  else if ByteCount >= SizeOf(TgiHeaderGR) then
+    LoadRawGiBytes(BufferPtr, ByteCount)
+  else
+    ClearData;
 end;
 
 procedure TgiGR.LoadRawGiBytes(BufferPtr: Pointer; ByteCount: Integer);
@@ -249,398 +248,119 @@ begin
   Result := Pointer(PlaneIndex * SizeOf(TgiPlaneGR) + SizeOf(TgiHeaderGR) + PAnsiChar(Data));
 end;
 
-function TgiGR.GetClipRectCount: Integer;
-begin
-  Result := Header.ClipRectCount;
-end;
-
-function TgiGR.GetClipRect(RectIndex: Integer): TRect;
-var
-  Rect: PgiClipRectDiskGR;
-begin
-  Rect := Pointer(PAnsiChar(Data) + Header.ClipRectTableOffset + 1 + RectIndex * SizeOf(TgiClipRectDiskGR));
-  Result.Left := Rect.Left;
-  Result.Top := Rect.Top;
-  Result.Right := Rect.Right;
-  Result.Bottom := Rect.Bottom;
-end;
-
-procedure TgiGR.BuildPalettedFormat4ColorCache;
+// Minimap, visual centering and picking use the original RGB565 pixel values.
+// Delta frames need a full BGRA animation canvas and cannot be clipped here.
+procedure TgiGR.DrawTo565(Dest: Pointer; Pitch, X, Y: Integer; const Clip: TRect);
+type
+  TPlaneDecoder = procedure(Dest: Pointer; Pitch, X, Y: Integer; Source: Pointer; const Clip: TRect);
 var
   Plane: PgiPlaneGR;
-  Source, Dest: Pointer;
-  Index, Count: Integer;
-  Color: Cardinal;
-begin
-  if HardwareRenderingEnabled or (Header = nil) or (Header.Format <> 4) then
-    Exit;
-  Plane := GetPlane(1);
-  Source := AddPointerOffset(Data, Plane.DataOffset);
-  Dest := Source;
-  Count := Plane.DataSize div SizeOf(TColorRGBA);
-  for Index := 0 to Count - 1 do
-  begin
-    Color := ReadDWordEC(Source);
-    Color := CurrentPixelFormat.PackRgbBytes(Color and $FF, (Color shr 8) and $FF, (Color shr 16) and $FF);
-    WriteWordEC(Dest, Color);
-    Source := AddPointerOffset(Source, SizeOf(TColorRGBA));
-    Dest := AddPointerOffset(Dest, SizeOf(Word));
-  end;
-end;
+  Source: Pointer;
+  InclusiveClip, Visible: TRect;
+  Width, Height, SX, SY, Row, Column: Integer;
+  Palette: PByte;
+  Entry: PColorRGBA;
+  Line: PWord;
 
-procedure TgiGR.DrawToGraphBuf(GraphBuf: TGraphBufGR; X, Y: Integer; DrawRect: TRect; BlendMode, Alpha: Byte);
-var
-  Plane, PalettePlane: PgiPlaneGR;
-  InclusiveClip: TRect;
+  procedure DrawPlane(Index: Integer; Decode: TPlaneDecoder);
+  var
+    Layer: PgiPlaneGR;
+  begin
+    Layer := GetPlane(Index);
+    if Layer.DataOffset <> 0 then
+      Decode(
+          Dest, Pitch, X + Layer.Bounds.Left - Header.Bounds.Left, Y + Layer.Bounds.Top - Header.Bounds.Top,
+          AddPointerOffset(Data, Layer.DataOffset), InclusiveClip
+      );
+  end;
+
 begin
-  case Header.Format of
-    0:
+  if IsEmpty then
+    Exit;
+  Width := GetContentSize.X;
+  Height := GetContentSize.Y;
+  if Header.Format in [0, 4] then
+  begin
+    Plane := GetPlane(0);
+    if Plane.DataOffset = 0 then
+      Exit;
+    Inc(X, Plane.Bounds.Left - Header.Bounds.Left);
+    Inc(Y, Plane.Bounds.Top - Header.Bounds.Top);
+    if not IntersectRects(Visible, Clip, Classes.Rect(X, Y, X + Width, Y + Height)) then
+      Exit;
+    Source := AddPointerOffset(Data, Plane.DataOffset);
+    SX := Visible.Left - X;
+    SY := Visible.Top - Y;
+    if Header.Format = 4 then
     begin
-      Plane := Pointer(PAnsiChar(Data) + SizeOf(TgiHeaderGR));
-      if Plane.DataOffset <> 0 then
+      // The on-disk palette remains RGBA, shared with the texture decoder.
+      Palette := AddPointerOffset(Data, GetPlane(1).DataOffset);
+      for Row := Visible.Top to Visible.Bottom - 1 do
       begin
-        if (Header.RedMask = $FF0000) and (Header.GreenMask = $FF00) and (Header.BlueMask = $FF) and (Header.AlphaMask = $FF000000) then
-          DrawAlphaBuffer16Clipped(
-              GraphBuf.GetPixels,
-              GraphBuf.PitchBytes,
-              X + Plane.Bounds.Left - Header.Bounds.Left,
-              Y + Plane.Bounds.Top - Header.Bounds.Top,
-              Pointer(PAnsiChar(Data) + Plane.DataOffset),
-              (Header.Bounds.Right - Header.Bounds.Left) * SizeOf(Word),
-              Header.Bounds.Right - Header.Bounds.Left,
-              Header.Bounds.Bottom - Header.Bounds.Top,
-              DrawRect
-          )
-        else
-          CopyBuffer16Clipped(
-              GraphBuf.GetPixels,
-              GraphBuf.PitchBytes,
-              X + Plane.Bounds.Left - Header.Bounds.Left,
-              Y + Plane.Bounds.Top - Header.Bounds.Top,
-              Pointer(PAnsiChar(Data) + Plane.DataOffset),
-              (Header.Bounds.Right - Header.Bounds.Left) * SizeOf(Word),
-              Header.Bounds.Right - Header.Bounds.Left,
-              Header.Bounds.Bottom - Header.Bounds.Top,
-              DrawRect,
-              Boolean(BlendMode)
-          );
+        Line := AddPointerOffset(Dest, Row * Pitch);
+        for Column := Visible.Left to Visible.Right - 1 do
+        begin
+          Entry := AddPointerOffset(Palette, PByte(Source)[(Row - Y) * Width + Column - X] * SizeOf(TColorRGBA));
+          Line[Column] := CurrentPixelFormat.PackRgbBytes(Entry.R, Entry.G, Entry.B);
+        end;
       end;
-    end;
-    1:
-    begin
-      Plane := Pointer(PAnsiChar(Data) + SizeOf(TgiHeaderGR));
-      if Plane.DataOffset <> 0 then
-        DrawTransparentBuffer16(
-            GraphBuf.GetPixels,
-            GraphBuf.PitchBytes,
-            X + Plane.Bounds.Left - Header.Bounds.Left,
-            Y + Plane.Bounds.Top - Header.Bounds.Top,
-            Pointer(PAnsiChar(Data) + Plane.DataOffset),
-            DrawRect,
-            False
-        );
-    end;
+    end
+    else if Header.AlphaMask = 0 then
+      Ex_OKGR_Copy_XY_XY_WORD(Dest, Pitch, Visible.Left, Visible.Top, Source, Width * 2, SX, SY,
+          Visible.Right - Visible.Left, Visible.Bottom - Visible.Top)
+    else
+      Ex_OKGR_AlphaSimpleBuf_Draw_16(Dest, Pitch, Visible.Left, Visible.Top, Source, Width * 4, SX, SY,
+          Visible.Right - Visible.Left, Visible.Bottom - Visible.Top);
+    Exit;
+  end;
+  InclusiveClip := Classes.Rect(Clip.Left, Clip.Top, Clip.Right - 1, Clip.Bottom - 1);
+  case Header.Format of
+    1: DrawPlane(0, Ex_OKGR_TransBuf_DrawClip_WORD);
     2:
     begin
-      InclusiveClip.Left := DrawRect.Left;
-      InclusiveClip.Top := DrawRect.Top;
-      InclusiveClip.Right := DrawRect.Right - 1;
-      InclusiveClip.Bottom := DrawRect.Bottom - 1;
-      Plane := Pointer(PAnsiChar(Data) + (SizeOf(TgiHeaderGR) + 2 * SizeOf(TgiPlaneGR)));
-      if Plane.DataOffset <> 0 then
-        Ex_OKGR_AlphaBuf_DrawClip_16(
-            GraphBuf.GetPixels,
-            GraphBuf.PitchBytes,
-            X + Plane.Bounds.Left - Header.Bounds.Left,
-            Y + Plane.Bounds.Top - Header.Bounds.Top,
-            Pointer(PAnsiChar(Data) + Plane.DataOffset),
-            InclusiveClip
-        );
-      Plane := Pointer(PAnsiChar(Data) + (SizeOf(TgiHeaderGR) + SizeOf(TgiPlaneGR)));
-      if Plane.DataOffset <> 0 then
-        Ex_OKGR_TransAlphaBuf_DrawClip_WORD(
-            GraphBuf.GetPixels,
-            GraphBuf.PitchBytes,
-            X + Plane.Bounds.Left - Header.Bounds.Left,
-            Y + Plane.Bounds.Top - Header.Bounds.Top,
-            Pointer(PAnsiChar(Data) + Plane.DataOffset),
-            InclusiveClip
-        );
-      Plane := Pointer(PAnsiChar(Data) + SizeOf(TgiHeaderGR));
-      if Plane.DataOffset <> 0 then
-        Ex_OKGR_TransBuf_DrawClip_WORD(
-            GraphBuf.GetPixels,
-            GraphBuf.PitchBytes,
-            X + Plane.Bounds.Left - Header.Bounds.Left,
-            Y + Plane.Bounds.Top - Header.Bounds.Top,
-            Pointer(PAnsiChar(Data) + Plane.DataOffset),
-            InclusiveClip
-        );
+      DrawPlane(2, Ex_OKGR_AlphaBuf_DrawClip_16);
+      DrawPlane(1, Ex_OKGR_TransAlphaBuf_DrawClip_WORD);
+      DrawPlane(0, Ex_OKGR_TransBuf_DrawClip_WORD);
     end;
     3:
     begin
-      InclusiveClip.Left := DrawRect.Left;
-      InclusiveClip.Top := DrawRect.Top;
-      InclusiveClip.Right := DrawRect.Right - 1;
-      InclusiveClip.Bottom := DrawRect.Bottom - 1;
-      if Alpha = 255 then
-      begin
-        Plane := Pointer(PAnsiChar(Data) + SizeOf(TgiHeaderGR));
-        if Plane.DataOffset <> 0 then
-          Ex_OKGR_AlphaIndexed_CopyDrawClip_WORD(
-              GraphBuf.GetPixels,
-              GraphBuf.PitchBytes,
-              X + Plane.Bounds.Left - Header.Bounds.Left,
-              Y + Plane.Bounds.Top - Header.Bounds.Top,
-              Pointer(PAnsiChar(Data) + Plane.DataOffset),
-              InclusiveClip
-          );
-        Plane := Pointer(PAnsiChar(Data) + (SizeOf(TgiHeaderGR) + SizeOf(TgiPlaneGR)));
-        if Plane.DataOffset <> 0 then
-          Ex_OKGR_AlphaIndexed_AlphaDrawClip_16(
-              GraphBuf.GetPixels,
-              GraphBuf.PitchBytes,
-              X + Plane.Bounds.Left - Header.Bounds.Left,
-              Y + Plane.Bounds.Top - Header.Bounds.Top,
-              Pointer(PAnsiChar(Data) + Plane.DataOffset),
-              InclusiveClip
-          );
-      end
-      else if Alpha >= 4 then
-      begin
-        Plane := Pointer(PAnsiChar(Data) + SizeOf(TgiHeaderGR));
-        if Plane.DataOffset <> 0 then
-          Ex_OKGR_AlphaIndexed_CopyDrawClip_Alpha_16(
-              GraphBuf.GetPixels,
-              GraphBuf.PitchBytes,
-              X + Plane.Bounds.Left - Header.Bounds.Left,
-              Y + Plane.Bounds.Top - Header.Bounds.Top,
-              Pointer(PAnsiChar(Data) + Plane.DataOffset),
-              InclusiveClip,
-              Alpha
-          );
-        Plane := Pointer(PAnsiChar(Data) + (SizeOf(TgiHeaderGR) + SizeOf(TgiPlaneGR)));
-        if Plane.DataOffset <> 0 then
-          Ex_OKGR_AlphaIndexed_AlphaDrawClip_Alpha_16(
-              GraphBuf.GetPixels,
-              GraphBuf.PitchBytes,
-              X + Plane.Bounds.Left - Header.Bounds.Left,
-              Y + Plane.Bounds.Top - Header.Bounds.Top,
-              Pointer(PAnsiChar(Data) + Plane.DataOffset),
-              InclusiveClip,
-              Alpha
-          );
-      end;
-    end;
-    4:
-    begin
-      Plane := Pointer(PAnsiChar(Data) + SizeOf(TgiHeaderGR));
-      PalettePlane := Pointer(PAnsiChar(Data) + (SizeOf(TgiHeaderGR) + SizeOf(TgiPlaneGR)));
-      CopyPalettedBuffer16Clipped(
-          GraphBuf.GetPixels,
-          GraphBuf.PitchBytes,
-          X + Plane.Bounds.Left - Header.Bounds.Left,
-          Y + Plane.Bounds.Top - Header.Bounds.Top,
-          Pointer(PAnsiChar(Data) + Plane.DataOffset),
-          Pointer(PalettePlane.DataOffset + PAnsiChar(Data)),
-          Header.Bounds.Right - Header.Bounds.Left,
-          Header.Bounds.Right - Header.Bounds.Left,
-          Header.Bounds.Bottom - Header.Bounds.Top,
-          DrawRect
-      );
-    end;
-    5:
-    begin
-      Plane := Pointer(PAnsiChar(Data) + SizeOf(TgiHeaderGR));
-      Ex_OKGR_F5_DrawRGBA(
-          Pointer(PAnsiChar(GraphBuf.GetPixels) + (X * SizeOf(TColorRGBA) + GraphBuf.PitchBytes * Y)),
-          GraphBuf.PitchBytes,
-          Pointer(PAnsiChar(Data) + Plane.DataOffset)
-      );
-    end;
-    6:
-    begin
-      Plane := Pointer(PAnsiChar(Data) + SizeOf(TgiHeaderGR));
-      Ex_OKGR_F6_DrawRGBA(
-          Pointer(PAnsiChar(GraphBuf.GetPixels) + (X * SizeOf(TColorRGBA) + GraphBuf.PitchBytes * Y)),
-          GraphBuf.PitchBytes,
-          Pointer(PAnsiChar(Data) + Plane.DataOffset)
-      );
+      DrawPlane(0, Ex_OKGR_AlphaIndexed_CopyDrawClip_WORD);
+      DrawPlane(1, Ex_OKGR_AlphaIndexed_AlphaDrawClip_16);
     end;
   end;
+end;
+
+function TgiGR.HitTest16(X, Y: Integer): Boolean;
+var
+  Pixel: Word;
+begin
+  if (X < 0) or (Y < 0) or (X >= GetContentSize.X) or (Y >= GetContentSize.Y) then
+    Exit(False);
+  Pixel := 0;
+  DrawTo565(@Pixel, SizeOf(Pixel), -X, -Y, Classes.Rect(0, 0, 1, 1));
+  Result := Pixel <> 0;
 end;
 
 procedure TgiGR.DecodeToGraphBuf(GraphBuf: TGraphBufGR; Keep16BitPixels: Boolean);
 var
-  Plane, PalettePlane: PgiPlaneGR;
-  Y: Cardinal;
+  Size: TPoint;
 begin
-  if Header.Format = 0 then
-  begin
-    GraphBuf.AllocateRgba(
-        Header.Bounds.Right - Header.Bounds.Left,
-        Header.Bounds.Bottom - Header.Bounds.Top,
-        (Header.Bounds.Right - Header.Bounds.Left) * SizeOf(TColorRGBA)
-    );
-    Plane := GetPlane(0);
-    if Plane.DataOffset <> 0 then
+  Size := GetContentSize;
+  case Header.Format of
+    0..4:
     begin
-      if Header.AlphaMask = 0 then
-      begin
-        if Keep16BitPixels then
-          for Y := 0 to Cardinal(GraphBuf.Height) - 1 do
-            System.Move(
-                AddPointerOffset(Data, Plane.DataOffset + Y * GraphBuf.Width * SizeOf(Word))^,
-                AddPointerOffset(GraphBuf.GetPixels, GraphBuf.PitchBytes * Y)^,
-                GraphBuf.Width * SizeOf(Word)
-            )
-        else
-          Ex_OKGF_Convert565toBGRA(
-              AddPointerOffset(Data, Plane.DataOffset),
-              GraphBuf.Width * SizeOf(Word),
-              GraphBuf.GetPixels,
-              GraphBuf.PitchBytes,
-              GraphBuf.Width,
-              GraphBuf.Height
-          );
-      end
-      else
-        System.Move(AddPointerOffset(Data, Plane.DataOffset)^, GraphBuf.GetPixels^, GraphBuf.Width * SizeOf(TColorRGBA) * GraphBuf.Height);
+      GraphBuf.AllocateRgbaTight(Size.X, Size.Y);
+      if Header.Format in [1..3] then
+        GraphBuf.ClearPixels;
     end;
-  end
-  else if Header.Format = 1 then
-  begin
-    GraphBuf.AllocateRgba(
-        Header.Bounds.Right - Header.Bounds.Left,
-        Header.Bounds.Bottom - Header.Bounds.Top,
-        (Header.Bounds.Right - Header.Bounds.Left) * SizeOf(TColorRGBA)
-    );
-    GraphBuf.ClearPixels;
-    Plane := GetPlane(0);
-    if Plane.DataOffset <> 0 then
-      Ex_OKGR_TransBuf_Draw_RGBA(
-          AddPointerOffset(
-              GraphBuf.GetPixels,
-              (Plane.Bounds.Left - Header.Bounds.Left) * SizeOf(TColorRGBA)
-                  + (Plane.Bounds.Top - Header.Bounds.Top) * GraphBuf.Width * SizeOf(TColorRGBA)
-          ),
-          GraphBuf.PitchBytes,
-          AddPointerOffset(Data, Plane.DataOffset)
-      );
-  end
-  else if Header.Format = 2 then
-  begin
-    GraphBuf.AllocateRgba(
-        Header.Bounds.Right - Header.Bounds.Left,
-        Header.Bounds.Bottom - Header.Bounds.Top,
-        (Header.Bounds.Right - Header.Bounds.Left) * SizeOf(TColorRGBA)
-    );
-    GraphBuf.ClearPixels;
-    Plane := GetPlane(2);
-    if Plane.DataOffset <> 0 then
-      Ex_OKGR_AlphaBuf_Draw_RGBA(
-          AddPointerOffset(
-              GraphBuf.GetPixels,
-              (Plane.Bounds.Left - Header.Bounds.Left) * SizeOf(TColorRGBA)
-                  + (Plane.Bounds.Top - Header.Bounds.Top) * GraphBuf.Width * SizeOf(TColorRGBA)
-          ),
-          GraphBuf.PitchBytes,
-          AddPointerOffset(Data, Plane.DataOffset)
-      );
-    Plane := GetPlane(1);
-    if Plane.DataOffset <> 0 then
-      Ex_OKGR_TransAlphaBuf_Draw_RGBA(
-          AddPointerOffset(
-              GraphBuf.GetPixels,
-              (Plane.Bounds.Left - Header.Bounds.Left) * SizeOf(TColorRGBA)
-                  + (Plane.Bounds.Top - Header.Bounds.Top) * GraphBuf.Width * SizeOf(TColorRGBA)
-          ),
-          GraphBuf.PitchBytes,
-          AddPointerOffset(Data, Plane.DataOffset)
-      );
-    Plane := GetPlane(0);
-    if Plane.DataOffset <> 0 then
-      Ex_OKGR_TransBuf_Draw_RGBA(
-          AddPointerOffset(
-              GraphBuf.GetPixels,
-              (Plane.Bounds.Left - Header.Bounds.Left) * SizeOf(TColorRGBA)
-                  + (Plane.Bounds.Top - Header.Bounds.Top) * GraphBuf.Width * SizeOf(TColorRGBA)
-          ),
-          GraphBuf.PitchBytes,
-          AddPointerOffset(Data, Plane.DataOffset)
-      );
-  end
-  else if Header.Format = 3 then
-  begin
-    GraphBuf.AllocateRgba(
-        Header.Bounds.Right - Header.Bounds.Left,
-        Header.Bounds.Bottom - Header.Bounds.Top,
-        (Header.Bounds.Right - Header.Bounds.Left) * SizeOf(TColorRGBA)
-    );
-    GraphBuf.ClearPixels;
-    Plane := GetPlane(0);
-    if Plane.DataOffset <> 0 then
-      Ex_OKGR_AlphaIndexed_Draw_RGBA(
-          AddPointerOffset(
-              GraphBuf.GetPixels,
-              (Plane.Bounds.Left - Header.Bounds.Left) * SizeOf(TColorRGBA)
-                  + (Plane.Bounds.Top - Header.Bounds.Top) * GraphBuf.Width * SizeOf(TColorRGBA)
-          ),
-          GraphBuf.PitchBytes,
-          AddPointerOffset(Data, Plane.DataOffset)
-      );
-    Plane := GetPlane(1);
-    if Plane.DataOffset <> 0 then
-      Ex_OKGR_AlphaIndexed_AlphaDraw_RGBA(
-          AddPointerOffset(
-              GraphBuf.GetPixels,
-              (Plane.Bounds.Left - Header.Bounds.Left) * SizeOf(TColorRGBA)
-                  + (Plane.Bounds.Top - Header.Bounds.Top) * GraphBuf.Width * SizeOf(TColorRGBA)
-          ),
-          GraphBuf.PitchBytes,
-          AddPointerOffset(Data, Plane.DataOffset)
-      );
-  end
-  else if Header.Format = 4 then
-  begin
-    GraphBuf.AllocateRgba(
-        Header.Bounds.Right - Header.Bounds.Left,
-        Header.Bounds.Bottom - Header.Bounds.Top,
-        (Header.Bounds.Right - Header.Bounds.Left) * SizeOf(TColorRGBA)
-    );
-    GraphBuf.ClearPixels;
-    Plane := GetPlane(0);
-    PalettePlane := GetPlane(1);
-    ExpandPaletteToBgra(
-        GraphBuf.GetPixels,
-        GraphBuf.PitchBytes,
-        GraphBuf.Width,
-        GraphBuf.Height,
-        AddPointerOffset(Data, Plane.DataOffset),
-        GraphBuf.Width,
-        AddPointerOffset(Data, PalettePlane.DataOffset)
-    );
-  end
-  else if Header.Format = 5 then
-  begin
-    if (GraphBuf <> nil)
-        and (Header.Bounds.Right - Header.Bounds.Left <= GraphBuf.Width)
-        and (Header.Bounds.Bottom - Header.Bounds.Top <= GraphBuf.Height) then
-    begin
-      Plane := GetPlane(0);
-      Ex_OKGR_F5_DrawRGBA(GraphBuf.GetPixels, GraphBuf.PitchBytes, AddPointerOffset(Data, Plane.DataOffset));
-    end;
-  end
-  else if Header.Format = 6 then
-  begin
-    if (GraphBuf <> nil)
-        and (Header.Bounds.Right - Header.Bounds.Left <= GraphBuf.Width)
-        and (Header.Bounds.Bottom - Header.Bounds.Top <= GraphBuf.Height) then
-    begin
-      Plane := GetPlane(0);
-      Ex_OKGR_F6_DrawRGBA(GraphBuf.GetPixels, GraphBuf.PitchBytes, AddPointerOffset(Data, Plane.DataOffset));
-    end;
+    // Delta formats update the previous frame in place.
+    5, 6:
+      if (GraphBuf = nil) or (Size.X > GraphBuf.Width) or (Size.Y > GraphBuf.Height) then
+        Exit;
+  else
+    Exit;
   end;
+  DecodeToPixels(GraphBuf.GetPixels, GraphBuf.PitchBytes, Keep16BitPixels);
 end;
 
 procedure TgiGR.DecodeRawRegion(Destination: Pointer; PitchBytes, SourceX, SourceY, Width, Height: Integer; Keep16BitPixels: Boolean);
@@ -689,32 +409,31 @@ begin
     LogGameMessage(gllWarning, 'renderer', 'Unsupported GI image format=' + IntToWideString(Header.Format));
 end;
 
-procedure TgiGR.DecodeToPixels(Destination: Pointer; PitchBytes, Width, Height: Integer; Keep16BitPixels: Boolean);
+procedure TgiGR.DecodeFrame(Canvas: TGraphBufGR; const Origin: TPoint);
+var
+  X, Y: Integer;
+  Size: TPoint;
+begin
+  if IsEmpty then
+    Exit;
+  X := Header.Bounds.Left - Origin.X;
+  Y := Header.Bounds.Top - Origin.Y;
+  Size := GetContentSize;
+  if (X < 0) or (Y < 0) or (Size.X <= 0) or (Size.Y <= 0)
+      or (X > Canvas.Width - Size.X) or (Y > Canvas.Height - Size.Y) then
+    Exit;
+  DecodeToPixels(AddPointerOffset(Canvas.GetPixels, Y * Canvas.PitchBytes + X * 4), Canvas.PitchBytes, False);
+end;
+
+procedure TgiGR.DecodeToPixels(Destination: Pointer; PitchBytes: Integer; Keep16BitPixels: Boolean);
 var
   Plane, PalettePlane: PgiPlaneGR;
-  Y: Integer;
+  Size: TPoint;
 begin
+  // A delta frame can occupy only part of the destination canvas.
+  Size := GetContentSize;
   if Header.Format = 0 then
-  begin
-    Plane := GetPlane(0);
-    if Plane.DataOffset <> 0 then
-    begin
-      if Header.AlphaMask = 0 then
-      begin
-        if Keep16BitPixels then
-          for Y := 0 to Height - 1 do
-            System.Move(
-                AddPointerOffset(Data, Y * Width * SizeOf(Word) + Plane.DataOffset)^,
-                AddPointerOffset(Destination, PitchBytes * Y)^,
-                Width * SizeOf(Word)
-            )
-        else
-          Ex_OKGF_Convert565toBGRA(AddPointerOffset(Data, Plane.DataOffset), Width * SizeOf(Word), Destination, PitchBytes, Width, Height);
-      end
-      else
-        System.Move(AddPointerOffset(Data, Plane.DataOffset)^, Destination^, PitchBytes * Height);
-    end;
-  end
+    DecodeRawRegion(Destination, PitchBytes, 0, 0, Size.X, Size.Y, Keep16BitPixels)
   else if Header.Format = 1 then
   begin
     Plane := GetPlane(0);
@@ -791,10 +510,10 @@ begin
     ExpandPaletteToBgra(
         Destination,
         PitchBytes,
-        Width,
-        Height,
+        Size.X,
+        Size.Y,
         AddPointerOffset(Data, Plane.DataOffset),
-        Width,
+        Size.X,
         AddPointerOffset(Data, PalettePlane.DataOffset)
     );
   end
@@ -814,28 +533,13 @@ procedure TgiGR.CreateFromGraphBuf(GraphBuf: TGraphBufGR; StorageMode: Integer);
 var
   Plane: PgiPlaneGR;
   ByteCount: Cardinal;
-
-  procedure SwapGiSourceRedBlue;
-  var
-    Pixels: PColorRGBA;
-    Count, Index: Integer;
-    Red: Byte;
-  begin
-    Pixels := GraphBuf.GetPixels;
-    Count := GraphBuf.Width * GraphBuf.Height;
-    for Index := 1 to Count do
-    begin
-      Red := Pixels.R;
-      Pixels.R := Pixels.B;
-      Pixels.B := Red;
-      Inc(Pixels);
-    end;
-  end;
-
+  Source: PColorBGRA;
+  Dest: PWord;
+  X, Y: Integer;
 begin
   ClearData;
   ByteCount := GraphBuf.Width * GraphBuf.Height;
-  if StorageMode = 2 then
+  if StorageMode = 0 then
     ByteCount := ByteCount * SizeOf(TColorRGBA)
   else
     ByteCount := ByteCount * SizeOf(Word);
@@ -859,27 +563,32 @@ begin
       Header.GreenMask := $FF00;
       Header.BlueMask := $FF;
       Header.AlphaMask := $FF000000;
-      System.Move(GraphBuf.GetPixels^, AddPointerOffset(Data, Plane.DataOffset)^, ByteCount);
+      GraphBuf.LockTexture(True);
+      for Y := 0 to GraphBuf.Height - 1 do
+        Move(
+            AddPointerOffset(GraphBuf.Pixels, Y * GraphBuf.PitchBytes)^,
+            AddPointerOffset(Data, Plane.DataOffset + Y * GraphBuf.Width * SizeOf(TColorRGBA))^,
+            GraphBuf.Width * SizeOf(TColorRGBA)
+        );
     end;
     1:
     begin
-      SwapGiSourceRedBlue;
       Header.RedMask := $F800;
       Header.GreenMask := $7E0;
       Header.BlueMask := $1F;
-      Ex_OKGF_Convert_8888to565(
-          AddPointerOffset(Data, Plane.DataOffset),
-          GraphBuf.Width * SizeOf(Word),
-          0,
-          0,
-          GraphBuf.GetPixels,
-          GraphBuf.PitchBytes,
-          0,
-          0,
-          GraphBuf.Width,
-          GraphBuf.Height
-      );
-      SwapGiSourceRedBlue;
+      // Pack BGRA directly without swapping channels in the source twice.
+      GraphBuf.LockTexture(True);
+      Dest := AddPointerOffset(Data, Plane.DataOffset);
+      for Y := 0 to GraphBuf.Height - 1 do
+      begin
+        Source := AddPointerOffset(GraphBuf.Pixels, Y * GraphBuf.PitchBytes);
+        for X := 0 to GraphBuf.Width - 1 do
+        begin
+          Dest^ := ((Source.R and $F8) shl 8) or ((Source.G and $FC) shl 3) or (Source.B shr 3);
+          Inc(Source);
+          Inc(Dest);
+        end;
+      end;
     end;
   end;
 end;
@@ -942,16 +651,6 @@ begin
           AddPointerOffset(Data, Offset)
       );
   Plane.Bounds := Header.Bounds;
-end;
-
-procedure PrepareRawGiColorCache(Data: Pointer);
-var
-  Image: TgiGR;
-begin
-  Image := TgiGR.Create;
-  Image.LoadRawGiBytes(Data, 1);
-  Image.BuildPalettedFormat4ColorCache;
-  Image.Free;
 end;
 
 end.

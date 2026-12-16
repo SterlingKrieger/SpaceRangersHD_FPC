@@ -100,7 +100,6 @@ constructor TMultiImageImageGI.Create;
 begin
   inherited Create;
   ImageCache := TCGiControlEC.Create;
-  GlobalCache.ResetControl(ImageCache);
 end;
 
 destructor TMultiImageImageGI.Destroy;
@@ -523,10 +522,7 @@ begin
             begin
               Data := AcquireCachedGi(Image.ImageCache);
               try
-                if HardwareRenderingEnabled then
-                  DrawTexture(Data.GetOrCreateSurface(0), Bounds.Left, Bounds.Top, 255, RgbWhite, @ClipRect, False, False)
-                else
-                  Data.Image.DrawToGraphBuf(ScreenRenderBuffer, Bounds.Left, Bounds.Top, ClipRect, 0, 255);
+                Data.Draw(Bounds.Left, Bounds.Top, 255, ClipRect);
               finally
                 Image.ImageCache.Release;
               end;

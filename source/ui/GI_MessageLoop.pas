@@ -6,7 +6,6 @@ interface
 
 uses
   Types,
-  GameHeap,
   GR_Rect,
   Classes,
   EC_BlockPar,
@@ -47,7 +46,7 @@ type
 
   // Tap controls defer actions until release. Held controls explicitly opt into
   // an early reversible press; drag controls retain their legacy mouse capture.
-  TTouchInteractionGI = (tiNone, tiTap, tiHold, tiDrag, tiScroll);
+  TTouchInteractionGI = (tiNone, tiTap, tiHold, tiDrag, tiScroll, tiHorizontalDrag);
 
   TObjectGI = class(TObjectEx)
     FirstChild: TObjectGI;
@@ -82,7 +81,6 @@ type
     MouseBlocking: Boolean;
     MouseBlockingTest: Boolean;
     TouchInteraction: TTouchInteractionGI;
-    ScrollUpdate: Boolean;
     // Untyped runtime payloads: callers store both numbers and object addresses.
     UserValue: PtrInt;
     UserIndex: PtrInt;
@@ -159,10 +157,7 @@ type
     procedure Invalidate; virtual;
     procedure Draw(ClipRect: TRect); virtual;
     procedure DrawUpdateRects(ClipRect: TRect); virtual;
-    procedure CommitFrameDraw; virtual;
-    procedure ErasePreviousFrame; virtual;
     procedure NativeHookB0; virtual;
-    procedure PrepareFrameDraw; virtual;
     procedure PrepareRegionDraw(ClipRect: TRect); virtual;
     procedure NativeHookBC(Rect: TRect); virtual;
     procedure LoadFromBlock(Block: TBlockParEC); virtual;
@@ -190,7 +185,6 @@ type
     function FindByNameRecursive(const Name: WideString): TObjectGI;
     procedure DispatchNamedEvent(EventKind: TNamedControlEventGI; Param1: Integer; Param2: Integer);
     procedure InvalidateChildren(IncludePanels: Boolean);
-    function InvalidateScrollOverlap(Rect: TRect; Delta: TPoint; StartControl: TObjectGI): TObjectGI;
     procedure ReloadFromBlock;
   end;
 
@@ -225,13 +219,6 @@ type
     Next: PCallbackTimerGI;
   end;
 
-  TSavedLineGI = record
-    First: TPoint;
-    Last: TPoint;
-    Pixels: Pointer;
-    Heap: TGameHeapHandle;
-  end;
-
   TMessageLoopGI = class(TObjectEx)
     RegisteredLoopName: WideString;
     ParentLoop: TMessageLoopGI;
@@ -260,14 +247,6 @@ type
     LastTimer: PCallbackTimerGI;
     NextTimerToProcess: PCallbackTimerGI;
     LastObservedTimerTick: Cardinal;
-    SavedPixels16: Pointer;
-    SavedPixelCount16: Integer;
-    SavedPixelCapacity16: Integer;
-    SecondaryPixelBuffer: Pointer;
-    SecondaryPixelCount: Integer;
-    SecondaryPixelCapacity: Integer;
-    SavedLines: array of TSavedLineGI;
-    SavedLineCount: Integer;
     PendingRedraw: Boolean;
     ContinuousLoop: Boolean;
     FramesPerSecond: Integer;
@@ -284,7 +263,7 @@ type
     RefreshMouseAfterCode: Boolean;
     TouchDragKind: TTouchDragKindGI;
     TouchButton: Cardinal;
-    TouchAnchor: TPoint;
+    TouchAnchor, TouchPosition: TPoint;
     // Borrowed controls owned by the UI tree; their destructors clear these references.
     TouchScrollControl: TObjectGI;
     // Retained after physical release so the synthesized click validates the same owner.
@@ -333,9 +312,6 @@ type
     procedure DrawQueuedUpdateRects;
     procedure DrawQueuedControlRects;
     procedure FinishQueuedDraw;
-    procedure CommitFrameDraw;
-    procedure ErasePreviousFrame;
-    procedure PrepareFrameDraw;
     procedure CaptureScreenshot;
     procedure RequestClose(ResultCode: Integer);
     procedure SetHelpCallback(Callback: TObjectHelpEventGI);
@@ -366,14 +342,6 @@ type
     procedure SetSystemCursorPosition(Point: TPoint);
     function ConsumeTimerTickChange: Boolean;
     function QueryPointOcclusionState(Point: TPoint; IgnoreControl: TObjectGI; StartControl: TObjectGI): Integer;
-    procedure FreeSavedPixels16;
-    procedure RestoreSavedPixels16;
-    procedure FreeSecondaryPixelBuffer;
-    procedure ResetSecondaryPixelCount;
-    procedure FreeSavedLines;
-    procedure AddSavedLine(First: TPoint; Last: TPoint; Pixels: Pointer);
-    procedure RestoreSavedLines;
-    procedure ResetSavedLineCount;
     procedure ClearTransientControl;
     procedure InvalidateTransientControl;
     procedure InitializeDefaults;
@@ -386,9 +354,9 @@ var
 
   MessageLoopStack: TList = nil;
 
-  IgnoreWarpMouseMove: Boolean = False;
-
   LastMousePosition: TPoint;
+
+function ScaleClipRect(const Rect: TRect; Scale: Single): TRect;
 
 procedure PushMessageLoop(Loop: TMessageLoopGI);
 
@@ -453,7 +421,6 @@ begin
   HitTestDisabled := False;
   MouseBlocking := False;
   MouseBlockingTest := True;
-  ScrollUpdate := False;
   AutoOffsetEnabled := False;
   AutoOffsetScale.X := 0;
   AutoOffsetScale.Y := 0;
@@ -517,7 +484,6 @@ begin
   ConfigPath := '';
   MouseBlocking := False;
   MouseBlockingTest := True;
-  ScrollUpdate := False;
 end;
 
 procedure TObjectGI.AttachOwnedChild(Child: TObjectGI);
@@ -1008,7 +974,7 @@ begin
   begin
     // State images use their stable parent as the tap owner. Buttons embedded
     // in sliders instead participate in the slider's captured drag.
-    if Control.GetTouchInteraction = tiDrag then
+    if Control.GetTouchInteraction in [tiDrag, tiHorizontalDrag] then
       Exit(nil);
     if (Result = nil) and (Control.GetTouchInteraction in [tiTap, tiHold]) then
       Result := Control;
@@ -1349,30 +1315,6 @@ begin
   end;
 end;
 
-function TObjectGI.InvalidateScrollOverlap(Rect: TRect; Delta: TPoint; StartControl: TObjectGI): TObjectGI;
-var
-  Child: TObjectGI;
-begin
-  if Self = StartControl then
-    StartControl := nil;
-  if (Self is TPanelGI) and not ScrollUpdate then
-  begin
-    Child := FirstChild;
-    while Child <> nil do
-    begin
-      if Child.Active then
-        StartControl := Child.InvalidateScrollOverlap(Rect, Delta, StartControl);
-      Child := Child.NextSibling;
-    end;
-  end
-  else if (StartControl = nil) and (not PositionModeW or ScrollUpdate) then
-  begin
-    SetPosition(Classes.Point(LocalPosition.X + Delta.X, LocalPosition.Y + Delta.Y));
-    SetPosition(Classes.Point(LocalPosition.X - Delta.X, LocalPosition.Y - Delta.Y));
-  end;
-  Result := StartControl;
-end;
-
 function ScaleClipRect(const Rect: TRect; Scale: Single): TRect;
 begin
   if Scale = 1 then
@@ -1455,7 +1397,7 @@ begin
         while RectNode <> nil do
         begin
           Stage := 5;
-          if IntersectRects(DrawRect, ScaleClipRect(RectNode.Bounds, 1 / GetDisplayScale), Intersection) then
+          if IntersectRects(DrawRect, ScaleClipRect(RectNode.Bounds, 1 / GameGraphicsTransform.ScaleX), Intersection) then
             DrawControl(Self, DrawRect, False);
           RectNode := RectNode.Next;
         end;
@@ -1478,32 +1420,6 @@ begin
   end;
 end;
 
-procedure TObjectGI.CommitFrameDraw;
-var
-  Child: TObjectGI;
-begin
-  Child := FirstChild;
-  while Child <> nil do
-  begin
-    if Child.Active then
-      Child.CommitFrameDraw;
-    Child := Child.NextSibling;
-  end;
-end;
-
-procedure TObjectGI.ErasePreviousFrame;
-var
-  Child: TObjectGI;
-begin
-  Child := FirstChild;
-  while Child <> nil do
-  begin
-    if Child.Active then
-      Child.ErasePreviousFrame;
-    Child := Child.NextSibling;
-  end;
-end;
-
 procedure TObjectGI.NativeHookB0;
 var
   Child: TObjectGI;
@@ -1513,19 +1429,6 @@ begin
   begin
     if Child.Active then
       Child.NativeHookB0;
-    Child := Child.NextSibling;
-  end;
-end;
-
-procedure TObjectGI.PrepareFrameDraw;
-var
-  Child: TObjectGI;
-begin
-  Child := FirstChild;
-  while Child <> nil do
-  begin
-    if Child.Active then
-      Child.PrepareFrameDraw;
     Child := Child.NextSibling;
   end;
 end;
@@ -1656,8 +1559,6 @@ begin
     MouseBlocking := ParseEnabledNameGI(TrimWideString(Block.GetParam('MouseBlocking')));
   if Block.CountParams('MouseBlockingTest') > 0 then
     MouseBlockingTest := ParseEnabledNameGI(TrimWideString(Block.GetParam('MouseBlockingTest')));
-  if Block.CountParams('ScrollUpdate') > 0 then
-    ScrollUpdate := ParseEnabledNameGI(TrimWideString(Block.GetParam('ScrollUpdate')));
   if Block.CountParams('MVUpdate') > 0 then
     SetMouseViewUpdates(ParseEnabledNameGI(TrimWideString(Block.GetParam('MVUpdate'))));
   if Block.CountParams('PosAutoCorrection') > 0 then
@@ -1800,8 +1701,6 @@ var
   Index: Integer;
   Item: TObject;
 begin
-  FreeSecondaryPixelBuffer;
-  FreeSavedLines;
   if SoundGroupList <> nil then
   begin
     for Index := 0 to SoundGroupList.Count - 1 do
@@ -1913,27 +1812,12 @@ begin
   RegionDrawPending := False;
 end;
 
-procedure TMessageLoopGI.CommitFrameDraw;
-begin
-  RootUiObject.CommitFrameDraw;
-end;
-
-procedure TMessageLoopGI.ErasePreviousFrame;
-begin
-  RootUiObject.ErasePreviousFrame;
-end;
-
-procedure TMessageLoopGI.PrepareFrameDraw;
-begin
-  RootUiObject.PrepareFrameDraw;
-end;
-
 function TMessageLoopGI.Run: Integer;
 var
   LastCaretTick, Tick: Cardinal;
+  PresentNow: Boolean;
   Point: TPoint;
   Index: Integer;
-  RecordingTime: Cardinal;
   Stage: Integer;
   Background: TGraphBufGI;
 begin
@@ -1943,10 +1827,6 @@ begin
     try
       ExitCode := 0;
       ContinuousLoop := False;
-      Stage := 1;
-      FreeSecondaryPixelBuffer;
-      FreeSavedLines;
-      FreeSavedPixels16;
       Stage := 2;
       SetCursorByName('Main');
       Stage := 3;
@@ -1969,16 +1849,12 @@ begin
       begin
         Stage := 7;
         if SavedBackgroundControl = nil then
-          SavedBackgroundControl := TGraphBufGI.Create(BackgroundPanel, HardwareRenderingEnabled);
+          SavedBackgroundControl := TGraphBufGI.Create(BackgroundPanel, True);
         Stage := 8;
         Background := SavedBackgroundControl as TGraphBufGI;
         Background.SetDepth(1E30);
         Background.SetSize(Classes.Point(GameScreenWidth, GameScreenHeight));
-        Background.AllocateBuffer(GameScreenWidth, GameScreenHeight, False);
-        Background.CopyScreenRectToBuffer(
-            Classes.Rect(0, 0, GameScreenWidth, GameScreenHeight),
-            Classes.Rect(0, 0, GameScreenWidth, GameScreenHeight)
-        );
+        Background.GraphBuf.LoadFromScreen(True);
       end;
       Stage := 9;
       for Index := 0 to SoundGroupList.Count - 1 do
@@ -2006,15 +1882,14 @@ begin
         if not MemorySnapshotActive then
         begin
           Stage := 13;
-          if OffscreenTexture <> nil then
+          // Keep processing input and timers while the frame limiter waits.
+          // Drawing here would enqueue another whole menu onto the same target.
+          PresentNow := BeginFramePresentation(Tick);
+          if PresentNow or (OffscreenTexture <> nil) then
           begin
-            Stage := 14;
-            DrawOffscreenTexture;
-          end
-          else
-          begin
-            Stage := 15;
-            if PopupController = nil then
+            if OffscreenTexture <> nil then
+              DrawOffscreenTexture
+            else if PopupController = nil then
               DrawQueuedUpdateRects
             else
             begin
@@ -2022,31 +1897,13 @@ begin
               DrawQueuedUpdateRects;
               RootUiObject.UnlinkOwnedChild(PopupController);
             end;
-          end;
-          if not BeginFramePresentation then
-          begin
-            RequestedScreenId := screenNone;
-            PostLoadScreenId := FormToId(Self);
-            Break;
-          end;
-          Stage := 16;
-          FinishQueuedDraw;
-          Stage := 17;
-          EndFramePresentation;
-          if RecordingFrames then
-          begin
-            Stage := 18;
-            RecordingTime := GameTickCount;
-            CaptureRecordingFrame;
-            RecordingTime := GameTickCount - RecordingTime;
-            Inc(TimerTick, RecordingTime);
-            NextTimerToProcess := FirstTimer;
-            while NextTimerToProcess <> nil do
-            begin
-              Inc(NextTimerToProcess.DueTick, RecordingTime);
-              NextTimerToProcess := NextTimerToProcess.Next;
-            end;
-          end;
+            FinishQueuedDraw;
+            Stage := 17;
+            if PresentNow then
+              PresentScreenBuffer;
+          end
+          else
+            SysUtils.Sleep(1);
           Stage := 19;
           if MusicEnabled and not MusicManager.HasSelectedMusic then
           begin
@@ -2086,10 +1943,6 @@ begin
       ClearTransientControl;
       Stage := 26;
       OnClose;
-      Stage := 27;
-      FreeSavedPixels16;
-      FreeSecondaryPixelBuffer;
-      FreeSavedLines;
       Result := ExitCode;
       Stage := 28;
     finally
@@ -2119,12 +1972,6 @@ begin
     try
       ExitCode := 0;
       ContinuousLoop := True;
-      Stage := 1;
-      FreeSecondaryPixelBuffer;
-      Stage := 2;
-      FreeSavedPixels16;
-      Stage := 3;
-      FreeSavedLines;
       Stage := 4;
       SetCursorByName('Main');
       GetGameMouse(Point);
@@ -2185,11 +2032,6 @@ begin
           if FrameTime > 200 then
             FrameTime := 200;
           Stage := 20;
-          if RecordingFrames then
-          begin
-            Stage := 21;
-            CaptureRecordingFrame;
-          end;
           ProcessingTime := GameTickCount;
           FpsTick := GameTickCount;
           if FpsTick - LastFpsTick > 500 then
@@ -2249,12 +2091,6 @@ begin
       ClearTransientControl;
       Stage := 30;
       OnClose;
-      Stage := 31;
-      FreeSavedPixels16;
-      Stage := 32;
-      FreeSecondaryPixelBuffer;
-      Stage := 33;
-      FreeSavedLines;
       Result := ExitCode;
       Stage := 34;
     finally
@@ -2326,14 +2162,8 @@ begin
   else
   begin
     DrawQueuedUpdateRects;
-    if not BeginFramePresentation then
-    begin
-      RequestedScreenId := screenNone;
-      PostLoadScreenId := FormToId(Self);
-      Exit;
-    end;
     FinishQueuedDraw;
-    EndFramePresentation;
+    PresentFrameIfDue;
   end;
 end;
 
@@ -2361,16 +2191,19 @@ begin
     Result := Control;
 end;
 
-function FindTouchScrollControl(Root: TObjectGI; Point: TPoint): TObjectGI;
+function FindTouchScrollControl(Root: TObjectGI; Anchor, Current: TPoint): TObjectGI;
 var
   Control: TObjectGI;
 begin
   Result := nil;
-  Control := FindTouchControl(Root, Point);
+  Control := FindTouchControl(Root, Anchor);
   while Control <> nil do
   begin
     case Control.GetTouchInteraction of
       tiDrag: Exit;
+      tiHorizontalDrag:
+        if Abs(Current.X - Anchor.X) >= Abs(Current.Y - Anchor.Y) then
+          Exit;
       tiScroll: Exit(Control);
     end;
     Control := Control.Parent;
@@ -2388,36 +2221,14 @@ var
   MoveStep: Integer;
   BreakAfterDoubleClick: Boolean;
   Stage, Index: Integer;
-  NewOffset: TPoint;
   DX, DY, Scale: Double;
   TouchControl: TObjectGI;
 
-  procedure ConvertMousePointToViewport; { Nested ProcessWindowMessage helper; scales or offsets its captured mouse point. }
-  begin
-    if AlternateViewportEnabled then
-      if ScaleViewportToWindow then
-      begin
-        Point.X := Point.X * GameScreenWidth div PresentationWidth;
-        Point.Y := Point.Y * GameScreenHeight div PresentationHeight;
-      end
-      else
-      begin
-        Dec(Point.X, ViewportOffset.X);
-        Dec(Point.Y, ViewportOffset.Y);
-      end;
-  end;
-
   procedure GetViewportPan(out DX, DY: Double);
   begin
+    // GameWindow delivers points and deltas in the logical layout.
     DX := SmallInt(WParam) / 64;
     DY := SmallInt(WParam shr 16) / 64;
-    // SDL and GameTouch supply presentation pixels. Match the point conversion
-    // while keeping fractional movement; translation never changes a vector.
-    if AlternateViewportEnabled and ScaleViewportToWindow then
-    begin
-      DX := DX * GameScreenWidth / PresentationWidth;
-      DY := DY * GameScreenHeight / PresentationHeight;
-    end;
   end;
 
   procedure ProcessViewportPan(Anchor: TPoint);
@@ -2446,8 +2257,8 @@ begin
       TouchPressConsumed := False;
       TouchPinchAllowed := False;
       Point := Classes.Point(SmallInt(LParam), SmallInt(LParam shr 16));
-      ConvertMousePointToViewport;
       TouchAnchor := Point;
+      TouchPosition := Point;
       if WParam = MK_LBUTTON then
       begin
         TouchControl := FindTouchPressControl(RootUiObject, Point);
@@ -2465,10 +2276,12 @@ begin
     end
     else if Message = WM_GAME_TOUCH_MOVE then
     begin
+      // GameTouch sends the threshold-crossing move before DRAG_BEGIN,
+      // which carries the original contact point for hit testing.
+      Point := Classes.Point(SmallInt(LParam), SmallInt(LParam shr 16));
+      TouchPosition := Point;
       if TouchPressControl <> nil then
       begin
-        Point := Classes.Point(SmallInt(LParam), SmallInt(LParam shr 16));
-        ConvertMousePointToViewport;
         if not TouchPressControl.TouchPressContains(Point) or (FindTouchPressControl(RootUiObject, Point) <> TouchPressControl) then
         begin
           TouchPressConsumed := True;
@@ -2486,12 +2299,11 @@ begin
     else if Message = WM_GAME_TOUCH_DRAG_BEGIN then
     begin
       Point := Classes.Point(SmallInt(LParam), SmallInt(LParam shr 16));
-      ConvertMousePointToViewport;
       TouchButton := WParam;
       TouchAnchor := Point;
       TouchScrollControl := nil;
       if TouchButton = MK_LBUTTON then
-        TouchScrollControl := FindTouchScrollControl(RootUiObject, Point);
+        TouchScrollControl := FindTouchScrollControl(RootUiObject, TouchAnchor, TouchPosition);
       if (TouchPressControl <> nil) and (TouchPressControl.GetTouchInteraction = tiHold) then
         TouchDragKind := tdPress
       else if TouchScrollControl <> nil then
@@ -2555,7 +2367,6 @@ begin
       if TouchDragKind = tdDeferred then
       begin
         Point := Classes.Point(SmallInt(LParam), SmallInt(LParam shr 16));
-        ConvertMousePointToViewport;
         if not DeferTouchDrag(Point) then
         begin
           CancelPointerInput;
@@ -2584,14 +2395,12 @@ begin
       // Cancel the control, without discarding the recognizer's finger state.
       CancelPointerInput;
       Point := Classes.Point(SmallInt(LParam), SmallInt(LParam shr 16));
-      ConvertMousePointToViewport;
       // Hover mode has no touch-down notification or button capture.
       TouchPinchAllowed := (GamePointerInputIsTouchHover or CanPanGesture(TouchAnchor)) and CanPanGesture(Point);
     end
     else if Message = WM_GAME_PAN then
     begin
       Point := Classes.Point(SmallInt(LParam), SmallInt(LParam shr 16));
-      ConvertMousePointToViewport;
       ProcessViewportPan(Point);
     end
     else if Message = WM_GAME_PINCH then
@@ -2599,7 +2408,6 @@ begin
       if TouchPinchAllowed then
       begin
         Point := Classes.Point(SmallInt(LParam), SmallInt(LParam shr 16));
-        ConvertMousePointToViewport;
         ProcessPinchGesture(WParam / 65536.0, Point);
       end;
     end
@@ -2615,40 +2423,7 @@ begin
       Point.Y := SmallInt(LParam shr 16);
       LastMousePosition.X := Point.X;
       LastMousePosition.Y := Point.Y;
-      if IgnoreWarpMouseMove then
-      begin
-        IgnoreWarpMouseMove := False;
-        Exit;
-      end;
-      if not ScaleViewportToWindow then
-      begin
-        Stage := 1;
-        NewOffset.X := ViewportOffset.X + ((PresentationWidth shr 1) - Point.X);
-        NewOffset.Y := ViewportOffset.Y + ((PresentationHeight shr 1) - Point.Y);
-        if NewOffset.X > 0 then
-          NewOffset.X := 0;
-        if NewOffset.Y > 0 then
-          NewOffset.Y := 0;
-        if GameScreenWidth + NewOffset.X < PresentationWidth then
-          NewOffset.X := -(GameScreenWidth - PresentationWidth);
-        if GameScreenHeight + NewOffset.Y < PresentationHeight then
-          NewOffset.Y := -(GameScreenHeight - PresentationHeight);
-        if ViewportOffset.X <> NewOffset.X then
-          Point.X := PresentationWidth shr 1;
-        if ViewportOffset.Y <> NewOffset.Y then
-          Point.Y := PresentationHeight shr 1;
-        Stage := 2;
-        if (ViewportOffset.X <> NewOffset.X) or (ViewportOffset.Y <> NewOffset.Y) then
-        begin
-          IgnoreWarpMouseMove := True;
-
-          WarpGameMouse(Point.X, Point.Y);
-
-        end;
-        ViewportOffset := NewOffset;
-      end;
       Stage := 3;
-      ConvertMousePointToViewport;
       if CursorControl.Active = True then
         (CursorControl as TCursorGI).SetPosition(Point);
       Stage := 4;
@@ -2685,14 +2460,12 @@ begin
       Stage := 11;
       Point := Classes.Point(SmallInt(LParam), SmallInt(LParam shr 16));
 
-      ConvertMousePointToViewport;
       ProcessMouseWheel(Word(WParam), Point, SmallInt(WParam shr 16));
     end
     else if Message = WM_LBUTTONDOWN then
     begin
       Stage := 12;
       Point := Classes.Point(Word(LParam), Word(LParam shr 16));
-      ConvertMousePointToViewport;
       if RootUiObject.ContainsPoint(Point) then
       begin
         Stage := 13;
@@ -2703,7 +2476,6 @@ begin
     begin
       Stage := 14;
       Point := Classes.Point(Word(LParam), Word(LParam shr 16));
-      ConvertMousePointToViewport;
       if FocusedControl <> nil then
       begin
         Stage := 15;
@@ -2719,7 +2491,6 @@ begin
     begin
       Stage := 17;
       Point := Classes.Point(Word(LParam), Word(LParam shr 16));
-      ConvertMousePointToViewport;
       if RootUiObject.ContainsPoint(Point) then
       begin
         Stage := 18;
@@ -2748,7 +2519,6 @@ begin
     begin
       Stage := 21;
       Point := Classes.Point(Word(LParam), Word(LParam shr 16));
-      ConvertMousePointToViewport;
       if RootUiObject.ContainsPoint(Point) then
       begin
         Stage := 22;
@@ -2759,7 +2529,6 @@ begin
     begin
       Stage := 23;
       Point := Classes.Point(Word(LParam), Word(LParam shr 16));
-      ConvertMousePointToViewport;
       if RootUiObject.ContainsPoint(Point) then
       begin
         Stage := 24;
@@ -2780,7 +2549,6 @@ begin
     begin
       Stage := 26;
       Point := Classes.Point(Word(LParam), Word(LParam shr 16));
-      ConvertMousePointToViewport;
       if RootUiObject.ContainsPoint(Point) then
       begin
         Stage := 27;
@@ -2933,20 +2701,7 @@ begin
     DrawQueuedUpdateRects;
     Buffer := TGraphBufGR.Create(False);
     try
-      if HardwareRenderingEnabled then
-        Buffer.LoadFromScreen(0, True)
-      else
-      begin
-        Buffer.AllocateRgbaTight(GameScreenWidth, GameScreenHeight);
-        Ex_OKGF_Convert565toBGRA(
-            ScreenRenderBuffer.GetPixels,
-            ScreenRenderBuffer.PitchBytes,
-            Buffer.GetPixels,
-            Buffer.PitchBytes,
-            Buffer.Width,
-            Buffer.Height
-        );
-      end;
+      Buffer.LoadFromScreen(True);
       case ScreenshotFormat of
         0: Buffer.SaveBmp(FileName);
         1: Buffer.SavePng(FileName);
@@ -3303,98 +3058,6 @@ begin
     Result := -1
   else
     Result := 0;
-end;
-
-procedure TMessageLoopGI.FreeSavedPixels16;
-begin
-  if SavedPixels16 <> nil then
-  begin
-    FreeEC(SavedPixels16);
-    SavedPixels16 := nil;
-  end;
-  SavedPixelCount16 := 0;
-  SavedPixelCapacity16 := 0;
-end;
-
-procedure TMessageLoopGI.RestoreSavedPixels16;
-var
-  Entry, Pixels: PByte;
-  Index, Offset: Integer;
-begin
-  if SavedPixelCount16 < 1 then
-    Exit;
-  Pixels := ScreenRenderBuffer.GetPixels;
-  Entry := SavedPixels16;
-  for Index := 0 to SavedPixelCount16 - 1 do
-  begin
-    // Each entry retains its 32-bit byte offset, 16-bit pixel and two padding bytes.
-    // Only Pixels is an address; widening the entry would break its other users.
-    Move(Entry^, Offset, SizeOf(Offset));
-    Move((Entry + 4)^, (Pixels + Offset)^, SizeOf(Word));
-    Inc(Entry, 8);
-  end;
-  SavedPixelCount16 := 0;
-end;
-
-procedure TMessageLoopGI.FreeSecondaryPixelBuffer;
-begin
-  if SecondaryPixelBuffer <> nil then
-  begin
-    FreeEC(SecondaryPixelBuffer);
-    SecondaryPixelBuffer := nil;
-  end;
-  SecondaryPixelCount := 0;
-  SecondaryPixelCapacity := 0;
-end;
-
-procedure TMessageLoopGI.ResetSecondaryPixelCount;
-begin
-  if SecondaryPixelCount < 1 then
-    Exit;
-  SecondaryPixelCount := 0;
-end;
-
-procedure TMessageLoopGI.FreeSavedLines;
-var
-  Index: Integer;
-begin
-  for Index := 0 to High(SavedLines) do
-    FreeFromHeapEC(SavedLines[Index].Heap, SavedLines[Index].Pixels);
-  SavedLines := nil;
-  SavedLineCount := 0;
-end;
-
-procedure TMessageLoopGI.AddSavedLine(First, Last: TPoint; Pixels: Pointer);
-begin
-  if High(SavedLines) + 1 = SavedLineCount then
-    SetLength(SavedLines, SavedLineCount + 100);
-  SavedLines[SavedLineCount].First := First;
-  SavedLines[SavedLineCount].Last := Last;
-  SavedLines[SavedLineCount].Pixels := Pixels;
-  SavedLines[SavedLineCount].Heap := GameHeap.GetProcessHeap;
-  Inc(SavedLineCount);
-end;
-
-procedure TMessageLoopGI.RestoreSavedLines;
-var
-  Index: Integer;
-begin
-  if not SkipSavedPixelRestore then
-    for Index := 0 to SavedLineCount - 1 do
-      Ex_OKGR_Line_CopyFromBuf_WORD(
-          SavedLines[Index].Pixels,
-          ScreenRenderBuffer.GetPixels,
-          ScreenRenderBuffer.PitchBytes,
-          SavedLines[Index].First.X,
-          SavedLines[Index].First.Y,
-          SavedLines[Index].Last.X,
-          SavedLines[Index].Last.Y
-      );
-end;
-
-procedure TMessageLoopGI.ResetSavedLineCount;
-begin
-  SavedLineCount := 0;
 end;
 
 procedure TMessageLoopGI.ProcessMouseWheel(KeyState: Cardinal; Point: TPoint; Delta: Integer);

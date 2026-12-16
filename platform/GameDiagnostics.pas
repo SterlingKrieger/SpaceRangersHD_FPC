@@ -195,6 +195,7 @@ end;
 
 function FormatLogRecord(Level: TGameLogLevel; const Subsystem, Text: UnicodeString; const AThread: ShortString): UTF8String;
 var
+  LocalTime: TSystemTime;
   Prefix, Area: UnicodeString;
   PrefixBytes, Segment: UTF8String;
   Used, Start, Finish, Limit: SizeInt;
@@ -223,8 +224,12 @@ var
 begin
   Area := UnicodeStringReplace(UnicodePrefix(Subsystem, 128), #10, ' ', [rfReplaceAll]);
   Area := UnicodeStringReplace(Area, #13, ' ', [rfReplaceAll]);
+  // The game's x87 single-precision mode rounds TDateTime to several
+  // minutes on Win32. Keep the clock fields as integers.
+  GetLocalTime(LocalTime);
   Prefix :=
-      UnicodeString(FormatDateTime('yyyy-mm-dd"T"hh:nn:ss.zzz', Now))
+      UnicodeString(Format('%.4d-%.2d-%.2dT%.2d:%.2d:%.2d.%.3d',
+          [LocalTime.Year, LocalTime.Month, LocalTime.Day, LocalTime.Hour, LocalTime.Minute, LocalTime.Second, LocalTime.MilliSecond]))
           + ' ['
           + LevelName(Level)
           + '] ['
@@ -385,6 +390,17 @@ begin
   EmergencyWrite(UTF8Decode(Bytes));
 end;
 
+function LogErrorSuffix: string;
+var
+  ErrorCode: Integer;
+begin
+  ErrorCode := GetLastOSError;
+  if ErrorCode <> 0 then
+    Result := ': ' + SysErrorMessage(ErrorCode)
+  else
+    Result := '';
+end;
+
 procedure RotateLog(const Path: UnicodeString);
 var
   I: Integer;
@@ -400,9 +416,9 @@ begin
     if FileExists(OldPath) then
     begin
       if FileExists(NewPath) and not DeleteFile(NewPath) then
-        raise EInOutError.Create('Cannot rotate previous game diagnostics: ' + SysErrorMessage(GetLastOSError));
+        raise EInOutError.Create('Cannot rotate previous game diagnostics' + LogErrorSuffix);
       if not RenameFile(OldPath, NewPath) then
-        raise EInOutError.Create('Cannot retain previous game diagnostics: ' + SysErrorMessage(GetLastOSError));
+        raise EInOutError.Create('Cannot retain previous game diagnostics' + LogErrorSuffix);
     end;
   end;
 end;
@@ -410,7 +426,7 @@ end;
 function OpenLog(const Path: UnicodeString; out FailureReason: UnicodeString): Boolean;
 var
   Handle: THandle;
-  ErrorCode: Integer;
+  ErrorSuffix: string;
 begin
   Result := False;
   FailureReason := '';
@@ -418,11 +434,11 @@ begin
   try
     if not ForceDirectories(ExtractFileDir(Path)) then
     begin
-      ErrorCode := GetLastOSError;
+      ErrorSuffix := LogErrorSuffix;
       if FileExists(ExtractFileDir(Path)) then
         raise EInOutError.Create('Log directory path is an existing file');
-      if ErrorCode <> 0 then
-        raise EOSError.Create('Cannot create log directory: ' + SysErrorMessage(ErrorCode));
+      if ErrorSuffix <> '' then
+        raise EOSError.Create('Cannot create log directory' + ErrorSuffix);
       raise EInOutError.Create('Cannot create log directory');
     end;
     RotateLog(Path);
@@ -430,7 +446,7 @@ begin
     // convert names through the Windows ANSI code page on some RTL versions.
     Handle := FileCreate(Path, fmShareDenyWrite, &600);
     if Handle = THandle(-1) then
-      raise EOSError.Create('Cannot create log file: ' + SysErrorMessage(GetLastOSError));
+      raise EOSError.Create('Cannot create log file' + LogErrorSuffix);
     LogFile := TGameLogFile.Create(Handle);
     Handle := THandle(-1);
     LogPath := Path;

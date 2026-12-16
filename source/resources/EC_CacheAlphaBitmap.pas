@@ -11,7 +11,7 @@ uses
   EC_Cache,
   GR_DX,
   GR_GraphBuf,
-  Direct3D9;
+  GameGraphics;
 
 type
 
@@ -36,7 +36,7 @@ type
     destructor Destroy; override;
     procedure Draw16(Dest: Pointer; Pitch: Integer; X: Integer; Y: Integer; Clip: TRect);
     procedure DecodeToGraphBuf(Buffer: TGraphBufGR);
-    function GetTexture: IDirect3DTexture9;
+    function GetTexture: IGameImage;
   end;
 
 function AcquireOrCreateAlphaBitmap(Control: TCacheControlEC): TCAlphaBitmapEC;
@@ -49,22 +49,8 @@ uses
   GR_Main;
 
 procedure TCAlphaBitmapControlEC.QueueLoadIfMissing(PendingLoads: TList);
-var
-  Control: TCAlphaBitmapControlEC;
 begin
-  if RetainCount > 0 then
-    Exit;
-  if BoundData <> nil then
-    Exit;
-  if HasEmptyCacheKey then
-    Exit;
-  if GlobalCache.FindDataByKeyAndClass(CacheKey, TCAlphaBitmapEC) = nil then
-  begin
-    Control := TCAlphaBitmapControlEC.Create;
-    GlobalCache.ResetControl(Control);
-    Control.SetCacheKey(CacheKey);
-    PendingLoads.Add(Control);
-  end;
+  QueueMissingData(PendingLoads, TCAlphaBitmapEC);
 end;
 
 function TCAlphaBitmapControlEC.CreateData: TCacheDataEC;
@@ -166,23 +152,23 @@ begin
   Ex_OKGR_TransBuf_Draw_RGBA(Buffer.GetPixels, Buffer.PitchBytes, TransBuf16);
 end;
 
-function TCAlphaBitmapEC.GetTexture: IDirect3DTexture9;
+function TCAlphaBitmapEC.GetTexture: IGameImage;
 var
   Buffer: TGraphBufGR;
-  Texture: IDirect3DTexture9;
 begin
   if SurfaceCache = nil then
     SurfaceCache := CreateTextureCache;
-  Texture := SurfaceCache.GetSurface(0);
-  if Texture = nil then
-  begin
-    Buffer := TGraphBufGR.Create(False);
+  Result := SurfaceCache.GetSurface(0);
+  if (Result <> nil) or (GameRenderer = nil) then
+    Exit;
+  Buffer := TGraphBufGR.Create(True);
+  try
     DecodeToGraphBuf(Buffer);
-    Texture := CreateTextureFromPixels(Buffer.Width, Buffer.Height, 21, Buffer.GetPixels, Buffer.PitchBytes, 1);
+    Result := Buffer.GetTexture;
+    SurfaceCache.SetSurface(Result, 0);
+  finally
     Buffer.Free;
-    SurfaceCache.SetSurface(Texture, 0);
   end;
-  Result := Texture;
 end;
 
 end.

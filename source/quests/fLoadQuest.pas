@@ -167,7 +167,7 @@ begin
   KeyHistory := '';
   if PreviousScreenId <> screenPlanetQuest then
     if AuxRenderBuffer.GetPixels = nil then
-      CaptureScreenBackground(True, 0);
+      CaptureScreenBackground(True);
   (GetByName('BGBuf') as TGraphBufGI).BindExternalGraphBuf(AuxRenderBuffer);
   with GetByName('ButGroup0') as TGraphButtonGI do
     SetDown(Category = 0);
@@ -703,7 +703,6 @@ begin
         Control := nil;
         try
           Control := TCBufControlEC.Create;
-          GlobalCache.ResetControl(Control);
           Control.SetCacheKey('PlanetQuest.' + IntToStr(Entries[SelectedIndex].QuestId));
           Data := AcquireOrCreateBuffer(Control);
           Quest.LoadFromReader(Data.Buffer, True);
@@ -720,7 +719,6 @@ begin
         Control := nil;
         try
           Control := TCBufControlEC.Create;
-          GlobalCache.ResetControl(Control);
           Control.SetCacheKey('PlanetQuest.' + Entries[SelectedIndex].Name);
           Data := AcquireOrCreateBuffer(Control);
           Quest.LoadFromReader(Data.Buffer, True);

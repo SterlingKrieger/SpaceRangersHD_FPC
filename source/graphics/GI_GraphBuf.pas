@@ -16,6 +16,9 @@ type
   TGraphBufGI = class;
 
   TGraphBufGI = class(TObjectGI)
+  private
+    procedure DrawTiles16(Dest: TGraphBufGR; const Tiles, Clip: TRect);
+  public
     GraphBuf: TGraphBufGR;
     ImageKindX: TImageKindXGI;
     ImageKindY: TImageKindYGI;
@@ -31,9 +34,7 @@ type
     procedure SetImageKindX(Value: TImageKindXGI);
     procedure SetImageKindY(Value: TImageKindYGI);
     procedure SetHalfAlpha(Value: Boolean);
-    procedure AllocateBuffer(Width: Integer; Height: Integer; UseTexture: Boolean);
     procedure ClearOwnedBuffer;
-    procedure CopyScreenRectToBuffer(ScreenRect: TRect; BufferRect: TRect);
     procedure LoadBitmapPathAsRgba(const BitmapPath: WideString);
     procedure LoadBitmapPathAsRgb(const BitmapPath: WideString);
     function HitTestPixel(Point: TPoint): Boolean;
@@ -50,7 +51,6 @@ uses
   EC_Cache,
   EC_CacheBitmap,
   EC_CacheGI,
-  EC_Mem,
   GlobalsV,
   GR_Main,
   GR_DX,
@@ -116,74 +116,10 @@ begin
   end;
 end;
 
-procedure TGraphBufGI.AllocateBuffer(Width, Height: Integer; UseTexture: Boolean);
-begin
-  if UsesExternalGraphBuf then
-    GraphBuf := TGraphBufGR.Create(UseTexture);
-  GraphBuf.AllocateNative(Width, Height);
-  SourceHasPerPixelAlpha := False;
-  UsesExternalGraphBuf := False;
-end;
-
 procedure TGraphBufGI.ClearOwnedBuffer;
 begin
   if not UsesExternalGraphBuf then
     GraphBuf.Clear;
-end;
-
-procedure TGraphBufGI.CopyScreenRectToBuffer(ScreenRect, BufferRect: TRect);
-begin
-  if SourceHasPerPixelAlpha then
-    Exit;
-  if GraphBuf.GetPixels = nil then
-    Exit;
-  if ScreenRect.Right - ScreenRect.Left <> BufferRect.Right - BufferRect.Left then
-    Exit;
-  if ScreenRect.Bottom - ScreenRect.Top <> BufferRect.Bottom - BufferRect.Top then
-    Exit;
-  if ScreenRect.Right = ScreenRect.Left then
-    Exit;
-  if ScreenRect.Bottom = ScreenRect.Top then
-    Exit;
-  if ScreenRect.Left < 0 then
-    Exit;
-  if ScreenRect.Top < 0 then
-    Exit;
-  if GameScreenWidth < ScreenRect.Right then
-    Exit;
-  if GameScreenHeight < ScreenRect.Bottom then
-    Exit;
-  if BufferRect.Left < 0 then
-    Exit;
-  if BufferRect.Top < 0 then
-    Exit;
-  if GraphBuf.Width < BufferRect.Right then
-    Exit;
-  if GraphBuf.Height < BufferRect.Bottom then
-    Exit;
-  if HardwareRenderingEnabled then
-    GraphBuf.LoadFromScreen(
-        0,
-        (ScreenRect.Left = 0)
-            and (ScreenRect.Top = 0)
-            and (ScreenRect.Right = GameScreenWidth)
-            and (ScreenRect.Bottom = GameScreenHeight)
-            and (BufferRect.Left = 0)
-            and (BufferRect.Top = 0)
-    )
-  else
-    Ex_OKGR_Copy_XY_XY_WORD(
-        GraphBuf.GetPixels,
-        GraphBuf.PitchBytes,
-        BufferRect.Left,
-        BufferRect.Top,
-        ScreenRenderBuffer.GetPixels,
-        ScreenRenderBuffer.PitchBytes,
-        ScreenRect.Left,
-        ScreenRect.Top,
-        BufferRect.Right - BufferRect.Left,
-        BufferRect.Bottom - BufferRect.Top
-    );
 end;
 
 procedure TGraphBufGI.LoadBitmapPathAsRgba(const BitmapPath: WideString);
@@ -192,7 +128,6 @@ var
   Bitmap: TCBitmapEC;
 begin
   Control := TCBitmapControlEC.Create;
-  GlobalCache.ResetControl(Control);
   Control.SetCacheKey(BitmapPath);
   Bitmap := AcquireOrCreateBitmap(Control);
   try
@@ -211,7 +146,6 @@ var
   Bitmap: TCBitmapEC;
 begin
   Control := TCBitmapControlEC.Create;
-  GlobalCache.ResetControl(Control);
   Control.SetCacheKey(BitmapPath);
   Bitmap := AcquireOrCreateBitmap(Control);
   try
@@ -226,259 +160,62 @@ end;
 
 function TGraphBufGI.HitTestPixel(Point: TPoint): Boolean;
 var
-  Width, Height, Left, Right, X, Top, Bottom, Y: Integer;
-  Pixel: Cardinal;
-  Pixels: Pointer;
-  Buffer: TGraphBufGR;
-  Clip: TRect;
+  Tiles, Clip: TRect;
+  X, Y: Integer;
+  Pixel: Word;
 begin
+  if (GraphBuf = nil) or not GraphBuf.HasPixels then
+    Exit(False);
   Point := ScreenToLogicalPoint(Point);
-  Result := False;
-  if GraphBuf.GetPixels = nil then
-    Exit;
-  Pixel := 0;
-  Clip.Left := Point.X;
-  Clip.Top := Point.Y;
-  Clip.Right := Point.X + 1;
-  Clip.Bottom := Point.Y + 1;
-  Width := GraphBuf.Width;
-  Height := GraphBuf.Height;
-  if ImageKindX = ikxLeftFill then
-  begin
-    Left := HitTestBounds.Left;
-    Right := HitTestBounds.Right;
-  end
-  else if ImageKindX = ikxRightFill then
-  begin
-    Right := HitTestBounds.Right;
-    Left := Right;
-    while Left > Clip.Left do
-      Dec(Left, Width);
-  end
-  else if ImageKindX = ikxLeft then
-  begin
-    Left := HitTestBounds.Left;
-    Right := Left + Width;
-  end
-  else if ImageKindX = ikxRight then
-  begin
-    Right := HitTestBounds.Right;
-    Left := Right - Width;
-  end
-  else if ImageKindX = ikxCenter then
-  begin
-    Left := (HitTestBounds.Right - HitTestBounds.Left) div 2 + HitTestBounds.Left - Width div 2;
-    Right := Left + Width;
-  end
-  else
-  begin
-    Result := False;
-    Exit;
-  end;
-  if ImageKindY = ikyTopFill then
-  begin
-    Top := HitTestBounds.Top;
-    Bottom := HitTestBounds.Bottom;
-  end
-  else if ImageKindY = ikyBottomFill then
-  begin
-    Bottom := HitTestBounds.Bottom;
-    Top := Bottom;
-    while Top > Clip.Top do
-      Dec(Top, Height);
-  end
-  else if ImageKindY = ikyTop then
-  begin
-    Top := HitTestBounds.Top;
-    Bottom := Top + Height;
-  end
-  else if ImageKindY = ikyBottom then
-  begin
-    Bottom := HitTestBounds.Bottom;
-    Top := Bottom - Height;
-  end
-  else if ImageKindY = ikyCenter then
-  begin
-    Top := (HitTestBounds.Bottom - HitTestBounds.Top) div 2 + HitTestBounds.Top - Height div 2;
-    Bottom := Top + Height;
-  end
-  else
-  begin
-    Result := False;
-    Exit;
-  end;
+  Clip := Classes.Rect(Point.X, Point.Y, Point.X + 1, Point.Y + 1);
+  if not ImageTileBounds(HitTestBounds, Clip, GraphBuf.Width, GraphBuf.Height, ImageKindX, ImageKindY, Tiles) then
+    Exit(False);
+  X := Point.X - Tiles.Left;
+  Y := Point.Y - Tiles.Top;
+  if (X < 0) or (Y < 0) or (X >= GraphBuf.Width) or (Y >= GraphBuf.Height) then
+    Exit(False);
   if SourceHasPerPixelAlpha and (GraphBuf.BytesPerPixel = 4) then
-  begin
-    if (Point.X < Left) or (Point.X >= Right) or (Point.Y < Top) or (Point.Y >= Bottom) then
-      Exit;
-    X := (Point.X - Left) mod Width;
-    Y := (Point.Y - Top) mod Height;
-    Result := PByte(AddPointerOffset(GraphBuf.GetPixels, Y * GraphBuf.PitchBytes + X * 4 + 3))^ <> 0;
-    Exit;
-  end;
-  Pixels := AddPointerOffset(@Pixel, -(ScreenRenderBuffer.PitchBytes * Point.Y + Point.X * SizeOf(Word)));
-  Buffer := TGraphBufGR.Create(False);
-  Buffer.AttachPixels(1, 1, ScreenRenderBuffer.PitchBytes, Pixels);
-  if SourceHasPerPixelAlpha then
-  begin
-    Y := Top;
-    while Y < Bottom do
-    begin
-      X := Left;
-      while X < Right do
-      begin
-        DrawAlphaGraphBuffer16Clipped(Buffer.GetPixels, Buffer.PitchBytes, X, Y, GraphBuf, Clip);
-        Inc(X, Width);
-      end;
-      Inc(Y, Height);
-    end;
-  end
-  else
-  begin
-    Y := Top;
-    while Y < Bottom do
-    begin
-      X := Left;
-      while X < Right do
-      begin
-        CopyGraphBuffer16Clipped(Buffer.GetPixels, Buffer.PitchBytes, X, Y, GraphBuf, Clip, HalfAlpha, False);
-        Inc(X, Width);
-      end;
-      Inc(Y, Height);
-    end;
-  end;
-  Buffer.Free;
+    Exit((GraphBuf.GetPixel32(X, Y) shr 24) <> 0);
+  Pixel := 0;
+  Clip := Classes.Rect(0, 0, 1, 1);
+  DrawBitmapTo565(@Pixel, SizeOf(Pixel), -X, -Y, GraphBuf, Clip, HalfAlpha);
   Result := Pixel <> 0;
+end;
+
+procedure TGraphBufGI.DrawTiles16(Dest: TGraphBufGR; const Tiles, Clip: TRect);
+var
+  X, Y: Integer;
+begin
+  Y := Tiles.Top;
+  while Y < Tiles.Bottom do
+  begin
+    X := Tiles.Left;
+    while X < Tiles.Right do
+    begin
+      DrawBitmapTo565(Dest.GetPixels, Dest.PitchBytes, X, Y, GraphBuf, Clip, HalfAlpha);
+      Inc(X, GraphBuf.Width);
+    end;
+    Inc(Y, GraphBuf.Height);
+  end;
 end;
 
 function TGraphBufGI.GetVisualCenter: TPoint;
 var
   Buffer: TGraphBufGR;
-  Width, Height, Left, Right, X, Top, Bottom, Y, Count: Integer;
-  SavedBounds, Clip: TRect;
+  Tiles, Clip: TRect;
 begin
-  Result := Classes.Point(0, 0);
-  // Draw also skips CenterFill. Reject it before allocating or changing bounds.
-  if (ImageKindX = ikxCenterFill) or (ImageKindY = ikyCenterFill) then
-    Exit;
-  SavedBounds := HitTestBounds;
-  Dec(HitTestBounds.Right, HitTestBounds.Left);
-  Dec(HitTestBounds.Bottom, HitTestBounds.Top);
-  HitTestBounds.Left := 0;
-  HitTestBounds.Top := 0;
-  Clip := HitTestBounds;
+  Clip := Classes.Rect(0, 0, HitTestBounds.Right - HitTestBounds.Left, HitTestBounds.Bottom - HitTestBounds.Top);
+  if not ImageTileBounds(Clip, Clip, GraphBuf.Width, GraphBuf.Height, ImageKindX, ImageKindY, Tiles) then
+    Exit(Classes.Point(0, 0));
   Buffer := TGraphBufGR.Create(False);
-  Buffer.AllocateNative(HitTestBounds.Right, HitTestBounds.Bottom);
-  Width := GraphBuf.Width;
-  Height := GraphBuf.Height;
-  if ImageKindX = ikxLeftFill then
-  begin
-    Left := HitTestBounds.Left;
-    Right := HitTestBounds.Right;
-  end
-  else if ImageKindX = ikxRightFill then
-  begin
-    Right := HitTestBounds.Right;
-    Left := Right;
-    while Left > Clip.Left do
-      Dec(Left, Width);
-  end
-  else if ImageKindX = ikxLeft then
-  begin
-    Left := HitTestBounds.Left;
-    Right := Left + Width;
-  end
-  else if ImageKindX = ikxRight then
-  begin
-    Right := HitTestBounds.Right;
-    Left := Right - Width;
-  end
-  else if ImageKindX = ikxCenter then
-  begin
-    Left := (HitTestBounds.Right - HitTestBounds.Left) div 2 + HitTestBounds.Left - Width div 2;
-    Right := Left + Width;
-  end
-  else
-  begin
-    Exit;
+  try
+    Buffer.AllocateNative(Clip.Right, Clip.Bottom);
+    Buffer.ClearPixels;
+    DrawTiles16(Buffer, Tiles, Clip);
+    Result := Buffer.GetPixelCentroid;
+  finally
+    Buffer.Free;
   end;
-  if ImageKindY = ikyTopFill then
-  begin
-    Top := HitTestBounds.Top;
-    Bottom := HitTestBounds.Bottom;
-  end
-  else if ImageKindY = ikyBottomFill then
-  begin
-    Bottom := HitTestBounds.Bottom;
-    Top := Bottom;
-    while Top > Clip.Top do
-      Dec(Top, Height);
-  end
-  else if ImageKindY = ikyTop then
-  begin
-    Top := HitTestBounds.Top;
-    Bottom := Top + Height;
-  end
-  else if ImageKindY = ikyBottom then
-  begin
-    Bottom := HitTestBounds.Bottom;
-    Top := Bottom - Height;
-  end
-  else if ImageKindY = ikyCenter then
-  begin
-    Top := (HitTestBounds.Bottom - HitTestBounds.Top) div 2 + HitTestBounds.Top - Height div 2;
-    Bottom := Top + Height;
-  end
-  else
-  begin
-    Exit;
-  end;
-  Buffer.ClearPixels;
-  if SourceHasPerPixelAlpha then
-  begin
-    Y := Top;
-    while Y < Bottom do
-    begin
-      X := Left;
-      while X < Right do
-      begin
-        DrawAlphaGraphBuffer16Clipped(Buffer.GetPixels, Buffer.PitchBytes, X, Y, GraphBuf, Clip);
-        Inc(X, Width);
-      end;
-      Inc(Y, Height);
-    end;
-  end
-  else
-  begin
-    Y := Top;
-    while Y < Bottom do
-    begin
-      X := Left;
-      while X < Right do
-      begin
-        CopyGraphBuffer16Clipped(Buffer.GetPixels, Buffer.PitchBytes, X, Y, GraphBuf, Clip, HalfAlpha, False);
-        Inc(X, Width);
-      end;
-      Inc(Y, Height);
-    end;
-  end;
-  Result.X := 0;
-  Result.Y := 0;
-  Count := 0;
-  for Y := 0 to Buffer.Height - 1 do
-    for X := 0 to Buffer.Width - 1 do
-      if Buffer.GetPixel16(X, Y) <> 0 then
-      begin
-        Inc(Result.X, X);
-        Inc(Result.Y, Y);
-        Inc(Count);
-      end;
-  Buffer.Free;
-  HitTestBounds := SavedBounds;
-  if Count < 1 then
-    Result := Classes.Point(0, 0)
-  else
-    Result := Classes.Point(Result.X div Count, Result.Y div Count);
 end;
 
 procedure TGraphBufGI.LoadFromConfigPath(const Path: WideString);
@@ -519,7 +256,6 @@ var
 begin
   SourceHasPerPixelAlpha := True;
   Control := TCGiControlEC.Create;
-  GlobalCache.ResetControl(Control);
   Control.SetCacheKey(GiPath);
   Image := AcquireCachedGi(Control);
   try
@@ -536,7 +272,8 @@ end;
 
 procedure TGraphBufGI.Draw(ClipRect: TRect);
 var
-  Width, Height, Left, Right, X, Top, Bottom, Y: Integer;
+  Tiles: TRect;
+  Width, Height, X, Y: Integer;
 begin
   // A texture-backed buffer need not be locked just to check its availability.
   // A write lock here dirties unchanged snapshots on every draw.
@@ -544,127 +281,34 @@ begin
     Exit;
   Width := GraphBuf.Width;
   Height := GraphBuf.Height;
-  if HardwareRenderingEnabled and (GraphBuf.ScreenSnapshotSize.X > 0) then
+  if GraphBuf.ScreenSnapshotSize.X > 0 then
   begin
     Width := GraphBuf.ScreenSnapshotSize.X;
     Height := GraphBuf.ScreenSnapshotSize.Y;
   end;
-  if ImageKindX = ikxLeftFill then
-  begin
-    Left := HitTestBounds.Left;
-    Right := HitTestBounds.Right;
-  end
-  else if ImageKindX = ikxRightFill then
-  begin
-    Right := HitTestBounds.Right;
-    Left := Right;
-    while Left > ClipRect.Left do
-      Dec(Left, Width);
-  end
-  else if ImageKindX = ikxLeft then
-  begin
-    Left := HitTestBounds.Left;
-    Right := Left + Width;
-  end
-  else if ImageKindX = ikxRight then
-  begin
-    Right := HitTestBounds.Right;
-    Left := Right - Width;
-  end
-  else if ImageKindX = ikxCenter then
-  begin
-    Left := (HitTestBounds.Right - HitTestBounds.Left) div 2 + HitTestBounds.Left - Width div 2;
-    Right := Left + Width;
-  end
-  else
-  begin
+  if not ImageTileBounds(HitTestBounds, ClipRect, Width, Height, ImageKindX, ImageKindY, Tiles) then
     Exit;
-  end;
-  if ImageKindY = ikyTopFill then
+  Y := Tiles.Top;
+  while Y < Tiles.Bottom do
   begin
-    Top := HitTestBounds.Top;
-    Bottom := HitTestBounds.Bottom;
-  end
-  else if ImageKindY = ikyBottomFill then
-  begin
-    Bottom := HitTestBounds.Bottom;
-    Top := Bottom;
-    while Top > ClipRect.Top do
-      Dec(Top, Height);
-  end
-  else if ImageKindY = ikyTop then
-  begin
-    Top := HitTestBounds.Top;
-    Bottom := Top + Height;
-  end
-  else if ImageKindY = ikyBottom then
-  begin
-    Bottom := HitTestBounds.Bottom;
-    Top := Bottom - Height;
-  end
-  else if ImageKindY = ikyCenter then
-  begin
-    Top := (HitTestBounds.Bottom - HitTestBounds.Top) div 2 + HitTestBounds.Top - Height div 2;
-    Bottom := Top + Height;
-  end
-  else
-  begin
-    Exit;
-  end;
-  if HardwareRenderingEnabled then
-  begin
-    Y := Top;
-    while Y < Bottom do
+    X := Tiles.Left;
+    while X < Tiles.Right do
     begin
-      X := Left;
-      while X < Right do
-      begin
-        DrawTextureSized(
-            GraphBuf.GetTexture,
-            X,
-            Y,
-            GraphBuf.ScreenSnapshotSize.X,
-            GraphBuf.ScreenSnapshotSize.Y,
-            255 - (Ord(HalfAlpha) shl 7),
-            RgbWhite,
-            @ClipRect,
-            False,
-            False
-        );
-        Inc(X, Width);
-      end;
-      Inc(Y, Height);
+      DrawTextureSized(
+          GraphBuf.GetTexture,
+          X,
+          Y,
+          GraphBuf.ScreenSnapshotSize.X,
+          GraphBuf.ScreenSnapshotSize.Y,
+          255 - (Ord(HalfAlpha) shl 7),
+          RgbWhite,
+          @ClipRect,
+          False
+      );
+      Inc(X, Width);
     end;
-  end
-  else if SourceHasPerPixelAlpha then
-  begin
-    Y := Top;
-    while Y < Bottom do
-    begin
-      X := Left;
-      while X < Right do
-      begin
-        DrawAlphaGraphBuffer16Clipped(ScreenRenderBuffer.GetPixels, ScreenRenderBuffer.PitchBytes, X, Y, GraphBuf, ClipRect);
-        Inc(X, Width);
-      end;
-      Inc(Y, Height);
-    end;
-  end
-  else
-  begin
-    Y := Top;
-    while Y < Bottom do
-    begin
-      X := Left;
-      while X < Right do
-      begin
-        CopyGraphBuffer16Clipped(ScreenRenderBuffer.GetPixels, ScreenRenderBuffer.PitchBytes, X, Y, GraphBuf, ClipRect, HalfAlpha, False);
-        Inc(X, Width);
-      end;
-      Inc(Y, Height);
-    end;
+    Inc(Y, Height);
   end;
-
 end;
 
 procedure TGraphBufGI.BindExternalGraphBuf(Buffer: TGraphBufGR);
