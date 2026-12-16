@@ -171,6 +171,14 @@ begin
   end;
 end;
 
+procedure SF_RenLoadReset(av: array of TVarEC; Code: TCodeEC);
+begin
+  // RenLoadReset clears the DLL's process-local state after loading a save.
+  // Reset the equivalent state currently owned by this portable shim.
+  ResetShuMercsRenovationStub;
+  av[0].SetInt(1);
+end;
+
 procedure ResetShuMercsRenovationStub;
 begin
   RenOpTrackedObjectCount := 0;
@@ -210,7 +218,7 @@ begin
   Add('int,RenOp,int,dword,dword,int', @SF_RenOp);
   AddStub('int,RenSpy,int,int');
   AddStub('int,RenReloc,int,int');
-  AddStub('int,RenLoadReset,int');
+  Add('int,RenLoadReset,int', @SF_RenLoadReset);
   AddStub('int,RenHQGuard,int');
   AddStub('int,RenTypeShow,int,str,str');
 end;
