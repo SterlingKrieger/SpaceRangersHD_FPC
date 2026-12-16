@@ -41,8 +41,16 @@ const
   SDL_PIXELFORMAT_XRGB8888 = $16161804;
   SDL_BLENDMODE_NONE = 0;
   SDL_BLENDMODE_BLEND = 1;
+  SDL_BLENDOPERATION_ADD = 1;
+  SDL_BLENDOPERATION_SUBTRACT = 2;
+  SDL_BLENDOPERATION_REV_SUBTRACT = 3;
+  SDL_BLENDFACTOR_ZERO = 1;
+  SDL_BLENDFACTOR_ONE = 2;
+  SDL_BLENDFACTOR_SRC_ALPHA = 5;
+  SDL_BLENDFACTOR_DST_COLOR = 7;
   SDL_ScaleModeNearest = 0;
   SDL_ScaleModeLinear = 1;
+  SDL_FLIP_HORIZONTAL = 1;
   SDL_QUIT_EVENT = $100;
   SDL_APP_WILLENTERBACKGROUND = $103;
   SDL_APP_DIDENTERBACKGROUND = $104;
@@ -256,6 +264,8 @@ function SDL_CreateTexture(Renderer: PSDL_Renderer; Format: Cardinal; Access, W,
 procedure SDL_DestroyTexture(Texture: PSDL_Texture); cdecl; external SDL2Library;
 function SDL_UpdateTexture(Texture: PSDL_Texture; Rect: PSDL_Rect; Pixels: Pointer; Pitch: Integer): Integer; cdecl; external SDL2Library;
 function SDL_SetTextureBlendMode(Texture: PSDL_Texture; Mode: Integer): Integer; cdecl; external SDL2Library;
+function SDL_SetTextureColorMod(Texture: PSDL_Texture; R, G, B: Byte): Integer; cdecl; external SDL2Library;
+function SDL_SetTextureAlphaMod(Texture: PSDL_Texture; A: Byte): Integer; cdecl; external SDL2Library;
 function SDL_SetTextureScaleMode(Texture: PSDL_Texture; Mode: Integer): Integer; cdecl; external SDL2Library;
 function SDL_GetTextureScaleMode(Texture: PSDL_Texture; out Mode: Integer): Integer; cdecl; external SDL2Library;
 function SDL_GL_BindTexture(Texture: PSDL_Texture; TexWidth, TexHeight: PSingle): Integer; cdecl; external SDL2Library;
@@ -264,10 +274,26 @@ function SDL_SetRenderTarget(Renderer: PSDL_Renderer; Texture: PSDL_Texture): In
 function SDL_GetRenderTarget(Renderer: PSDL_Renderer): PSDL_Texture; cdecl; external SDL2Library;
 function SDL_RenderSetClipRect(Renderer: PSDL_Renderer; Rect: PSDL_Rect): Integer; cdecl; external SDL2Library;
 function SDL_SetRenderDrawColor(Renderer: PSDL_Renderer; R, G, B, A: Byte): Integer; cdecl; external SDL2Library;
+function SDL_ComposeCustomBlendMode(
+    SrcColorFactor,
+    DstColorFactor,
+    ColorOperation,
+    SrcAlphaFactor,
+    DstAlphaFactor,
+    AlphaOperation: Integer
+): Integer; cdecl; external SDL2Library;
 function SDL_SetRenderDrawBlendMode(Renderer: PSDL_Renderer; Mode: Integer): Integer; cdecl; external SDL2Library;
 function SDL_RenderClear(Renderer: PSDL_Renderer): Integer; cdecl; external SDL2Library;
 function SDL_RenderFillRect(Renderer: PSDL_Renderer; Rect: PSDL_Rect): Integer; cdecl; external SDL2Library;
 function SDL_RenderCopy(Renderer: PSDL_Renderer; Texture: PSDL_Texture; Source, Dest: PSDL_Rect): Integer; cdecl; external SDL2Library;
+function SDL_RenderCopyEx(
+    Renderer: PSDL_Renderer;
+    Texture: PSDL_Texture;
+    Source, Dest: PSDL_Rect;
+    Angle: Double;
+    Center: Pointer;
+    Flip: Integer
+): Integer; cdecl; external SDL2Library;
 function SDL_RenderGeometry(
     Renderer: PSDL_Renderer;
     Texture: PSDL_Texture;
@@ -276,7 +302,6 @@ function SDL_RenderGeometry(
     Indices: PInteger;
     IndexCount: Integer
 ): Integer; cdecl; external SDL2Library;
-function SDL_RenderDrawPointF(Renderer: PSDL_Renderer; X, Y: Single): Integer; cdecl; external SDL2Library;
 function SDL_RenderDrawLineF(Renderer: PSDL_Renderer; X1, Y1, X2, Y2: Single): Integer; cdecl; external SDL2Library;
 function SDL_RenderReadPixels(
     Renderer: PSDL_Renderer;
@@ -288,15 +313,6 @@ function SDL_RenderReadPixels(
 function SDL_GetRendererOutputSize(Renderer: PSDL_Renderer; out Width, Height: Integer): Integer; cdecl; external SDL2Library;
 function SDL_RenderFlush(Renderer: PSDL_Renderer): Integer; cdecl; external SDL2Library;
 procedure SDL_RenderPresent(Renderer: PSDL_Renderer); cdecl; external SDL2Library;
-function SDL_ConvertPixels(
-    W, H: Integer;
-    SourceFormat: Cardinal;
-    Source: Pointer;
-    SourcePitch: Integer;
-    DestFormat: Cardinal;
-    Dest: Pointer;
-    DestPitch: Integer
-): Integer; cdecl; external SDL2Library;
 function SDL_WaitEventTimeout(out Event: TSDL_Event; Timeout: Integer): Integer; cdecl; external SDL2Library;
 function SDL_PeepEvents(Events: PSDL_Event; Count, Action: Integer; Minimum, Maximum: Cardinal): Integer; cdecl; external SDL2Library;
 function SDL_PollEvent(out Event: TSDL_Event): Integer; cdecl; external SDL2Library;

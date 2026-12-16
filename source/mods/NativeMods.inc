@@ -16,3 +16,19 @@
   {$DEFINE NATIVE_FEM_AGENT}
   {$DEFINE NATIVE_SCRIPT_MODS}
 {$ENDIF}
+
+// Experimental ShuMercs Renovation import shim. This resolves the 21 script
+// imports but does not yet reproduce the original DLL's gameplay behavior.
+// {$DEFINE DISABLE_SHUMERCS_RENOVATION}
+{$IFNDEF DISABLE_SHUMERCS_RENOVATION}
+  {$DEFINE NATIVE_SHUMERCS_RENOVATION}
+  {$DEFINE NATIVE_SCRIPT_MODS}
+{$ENDIF}
+
+// Experimental imports for the current Rise of the Protectorate rank DLL.
+// {$DEFINE DISABLE_SHUMERCS_HQ_RANKS}
+{$IFNDEF DISABLE_SHUMERCS_HQ_RANKS}
+  {$DEFINE NATIVE_SHUMERCS_HQ_RANKS}
+  {$DEFINE NATIVE_SCRIPT_MODS}
+{$ENDIF}
+

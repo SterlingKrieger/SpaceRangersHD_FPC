@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = ("linux", "macos", "win32", "win64", "wasm", "android", "ios", "ios-simulator", "switch")
 # Installed Android identity, independent of the Java/JNI class namespace.
-ANDROID_APPLICATION_ID = "io.github.pakompom.spacerangershd"
+ANDROID_APPLICATION_ID = "io.github.pakompom.spacerangershd.renovationtest"
 # Package versions change for releases, not local rebuilds.
 PACKAGE_VERSION = "0.1"
 ANDROID_VERSION_CODE = 28

@@ -846,7 +846,7 @@ begin
   InvalidateAnimatedControls;
   StarField := GetByName('StarField') as TStarFieldGI;
   StarField.UpdateBackgroundBounds;
-  if SkipSavedPixelRestore or FullFrameRedrawRequested then
+  if FullFrameRedrawRequested then
   begin
     UpdateRects.Clear;
     UpdateRectsEnabled := True;
@@ -854,30 +854,16 @@ begin
     UpdateRectsEnabled := False;
   end;
   FullFrameRedrawRequested := False;
-  RestoreSavedPixels16;
-  ErasePreviousFrame;
   RectNode := UpdateRects.FirstRect;
   while RectNode <> nil do
   begin
     StarField.DrawBackground(RectNode.Bounds);
     RectNode := RectNode.Next;
   end;
-  PrepareFrameDraw;
   DrawQueuedControlRects;
-  if not BeginFramePresentation then
-  begin
-    RequestedScreenId := screenNone;
-    PostLoadScreenId := FormToId(Self);
-    RequestClose(1);
-  end
-  else
-  begin
-    FinishQueuedDraw;
-    CommitFrameDraw;
-    ResetSecondaryPixelCount;
-    EndFramePresentation;
-    InvalidateAnimatedControls;
-  end;
+  FinishQueuedDraw;
+  PresentFrameIfDue;
+  InvalidateAnimatedControls;
 end;
 
 procedure TfFilm.SelectMusic;

@@ -49,7 +49,6 @@ constructor TTransImageGI.Create(Owner: TObjectGI);
 begin
   inherited Create(Owner);
   ImageCache := TCTBitmapControlEC.Create;
-  GlobalCache.ResetControl(ImageCache);
   ImageKindX := ikxCenter;
   ImageKindY := ikyCenter;
 end;
@@ -176,85 +175,12 @@ end;
 procedure TTransImageGI.Draw(ClipRect: TRect);
 var
   Bitmap: TCTBitmapEC;
-  Width, Height, Left, Right, X, Top, Bottom, Y: Integer;
+  Tiles: TRect;
 begin
   Bitmap := AcquireCachedTransBitmap(ImageCache);
   try
-    Width := Bitmap.PixelSize.X;
-    Height := Bitmap.PixelSize.Y;
-    if ImageKindX = ikxLeftFill then
-    begin
-      Left := HitTestBounds.Left;
-      Right := HitTestBounds.Right;
-    end
-    else if ImageKindX = ikxRightFill then
-    begin
-      Right := HitTestBounds.Right;
-      Left := Right;
-      while Left > ClipRect.Left do
-        Dec(Left, Width);
-    end
-    else if ImageKindX = ikxLeft then
-    begin
-      Left := HitTestBounds.Left;
-      Right := Left + Width;
-    end
-    else if ImageKindX = ikxRight then
-    begin
-      Right := HitTestBounds.Right;
-      Left := Right - Width;
-    end
-    else if ImageKindX = ikxCenter then
-    begin
-      Left := (HitTestBounds.Right - HitTestBounds.Left) div 2 + HitTestBounds.Left - Width div 2;
-      Right := Left + Width;
-    end
-    else
-    begin
-      Exit;
-    end;
-    if ImageKindY = ikyTopFill then
-    begin
-      Top := HitTestBounds.Top;
-      Bottom := HitTestBounds.Bottom;
-    end
-    else if ImageKindY = ikyBottomFill then
-    begin
-      Bottom := HitTestBounds.Bottom;
-      Top := Bottom;
-      while Top > ClipRect.Top do
-        Dec(Top, Height);
-    end
-    else if ImageKindY = ikyTop then
-    begin
-      Top := HitTestBounds.Top;
-      Bottom := Top + Height;
-    end
-    else if ImageKindY = ikyBottom then
-    begin
-      Bottom := HitTestBounds.Bottom;
-      Top := Bottom - Height;
-    end
-    else if ImageKindY = ikyCenter then
-    begin
-      Top := (HitTestBounds.Bottom - HitTestBounds.Top) div 2 + HitTestBounds.Top - Height div 2;
-      Bottom := Top + Height;
-    end
-    else
-    begin
-      Exit;
-    end;
-    Y := Top;
-    while (Y < Bottom) do
-    begin
-      X := Left;
-      while (X < Right) do
-      begin
-        DrawTransparentBuffer16(ScreenRenderBuffer.GetPixels, ScreenRenderBuffer.PitchBytes, X, Y, Bitmap.TransBuffer, ClipRect, HalfAlpha);
-        Inc(X, Width);
-      end;
-      Inc(Y, Height);
-    end;
+    if ImageTileBounds(HitTestBounds, ClipRect, Bitmap.PixelSize.X, Bitmap.PixelSize.Y, ImageKindX, ImageKindY, Tiles) then
+      DrawTextureTiles(Bitmap.Bitmap.GetTexture, Tiles, ClipRect, 255 - (Ord(HalfAlpha) shl 7));
   finally
     ImageCache.Release;
   end;

@@ -17,8 +17,7 @@ uses
   EC_Data,
   EC_OKGF,
   EC_Buf,
-  GR_GraphBufPal,
-  Direct3D9,
+  GameGraphics,
   EC_Cache,
   EC_BlockPar,
   EC_Str,
@@ -46,26 +45,6 @@ type
   TRuntimeCallbackGR = procedure;
 
   TDebugKeyCallbackGR = procedure(Key: Word);
-
-  TTriangleRasterizer16 =
-      procedure(
-          Pixels: Pointer;
-          Pitch: Integer;
-          X1: Integer;
-          Y1: Integer;
-          Color1: Cardinal;
-          X2: Integer;
-          Y2: Integer;
-          Color2: Cardinal;
-          X3: Integer;
-          Y3: Integer;
-          Color3: Cardinal;
-          Clip: PRect
-      ); cdecl;
-
-  TLineRasterizer16 =
-      procedure(Pixels: Pointer; Pitch: Integer; X1: Integer; Y1: Integer; Color1: Cardinal; X2: Integer; Y2: Integer; Color2: Cardinal);
-      cdecl;
 
   TBlendPixel16 = procedure(Pixel: Pointer; Color: Word; Alpha: Byte); cdecl;
 
@@ -147,8 +126,6 @@ var
 
   ShowSystemMouse: Boolean;
 
-  ScreenRenderBuffer: TGraphBufGR;
-
   RenderScratchBuffer: TGraphBufGR;
 
   AuxRenderBuffer: TGraphBufGR;
@@ -167,17 +144,7 @@ var
 
   GameScreenHeight: Integer;
 
-  PresentationWidth: Integer;
-
-  PresentationHeight: Integer;
-
-  ViewportOffset: TPoint;
-
-  AlternateViewportEnabled: Boolean;
-
   GameScreenRect: TRect;
-
-  PresentationRect: TRect;
 
   ScrollInteriorRect: TRect;
 
@@ -196,8 +163,6 @@ const
 {$ENDIF}
 
 function OKGF_MulTable256x256: Pointer; cdecl; external OkgfLibraryName name 'OKGF_MulTable256x256';
-
-function OKGF_DXVersion: Cardinal; cdecl; external OkgfLibraryName name 'DXVersion';
 
 function OKGF_ReadStart_Buf(
     Source: Pointer;
@@ -299,24 +264,6 @@ procedure OKGR_TransBuf_DrawClip_WORD(
     constref Clip: TRect
 ); cdecl; external OkgfLibraryName name 'OKGR_TransBuf_DrawClip_WORD';
 
-procedure OKGR_TransBuf_HADrawClip_16(
-    Dest: Pointer;
-    Pitch: Integer;
-    X: Integer;
-    Y: Integer;
-    Source: Pointer;
-    constref Clip: TRect
-); cdecl; external OkgfLibraryName name 'OKGR_TransBuf_HADrawClip_16';
-
-function OKGR_TransBuf_Build_WORD(
-    Source: Pointer;
-    Pitch: Integer;
-    Width: Integer;
-    Height: Integer;
-    Dest: Pointer;
-    TransparentColor: Word
-): Integer; cdecl; external OkgfLibraryName name 'OKGR_TransBuf_Build_WORD';
-
 function OKGR_TransBuf_BuildFromRGBA_16(
     Source: Pointer;
     Pitch: Integer;
@@ -372,20 +319,6 @@ procedure OKGR_AlphaSimpleBuf_Draw_16(
     Height: Integer
 ); cdecl; external OkgfLibraryName name 'OKGR_AlphaSimpleBuf_Draw_16';
 
-procedure OKGR_AlphaSimpleBufPalAlpha_Draw_16(
-    Dest: Pointer;
-    DestPitch: Integer;
-    DestX: Integer;
-    DestY: Integer;
-    Source: Pointer;
-    SourcePitch: Integer;
-    SourceX: Integer;
-    SourceY: Integer;
-    Width: Integer;
-    Height: Integer;
-    Palette: PColorRGBA
-); cdecl; external OkgfLibraryName name 'OKGR_AlphaSimpleBufPalAlpha_Draw_16';
-
 procedure OKGR_MaskBuf_DrawClip_DWORD(
     Dest: Pointer;
     Pitch: Integer;
@@ -395,16 +328,6 @@ procedure OKGR_MaskBuf_DrawClip_DWORD(
     Color: Cardinal;
     constref Clip: TRect
 ); cdecl; external OkgfLibraryName name 'OKGR_MaskBuf_DrawClip_DWORD';
-
-procedure OKGR_MaskBuf_DrawClip_WORD(
-    Dest: Pointer;
-    Pitch: Integer;
-    X: Integer;
-    Y: Integer;
-    Source: Pointer;
-    Color: Word;
-    constref Clip: TRect
-); cdecl; external OkgfLibraryName name 'OKGR_MaskBuf_DrawClip_WORD';
 
 procedure OKGR_TransBuf_FillAlphaClip_RGBA(
     Dest: Pointer;
@@ -416,16 +339,6 @@ procedure OKGR_TransBuf_FillAlphaClip_RGBA(
     Color: Cardinal
 ); cdecl; external OkgfLibraryName name 'OKGR_TransBuf_FillAlphaClip_RGBA';
 
-procedure OKGR_TransBuf_FillAlphaClip_16(
-    Dest: Pointer;
-    Pitch: Integer;
-    X: Integer;
-    Y: Integer;
-    Source: Pointer;
-    constref Clip: TRect;
-    Color: Word
-); cdecl; external OkgfLibraryName name 'OKGR_TransBuf_FillAlphaClip_16';
-
 procedure OKGR_AlphaIndexed_CopyDrawClip_WORD(
     Dest: Pointer;
     Pitch: Integer;
@@ -435,16 +348,6 @@ procedure OKGR_AlphaIndexed_CopyDrawClip_WORD(
     constref Clip: TRect
 ); cdecl; external OkgfLibraryName name 'OKGR_AlphaIndexed_CopyDrawClip_WORD';
 
-procedure OKGR_AlphaIndexed_CopyDrawClip_Alpha_16(
-    Dest: Pointer;
-    Pitch: Integer;
-    X: Integer;
-    Y: Integer;
-    Source: Pointer;
-    constref Clip: TRect;
-    Alpha: Byte
-); cdecl; external OkgfLibraryName name 'OKGR_AlphaIndexed_CopyDrawClip_Alpha_16';
-
 procedure OKGR_AlphaIndexed_AlphaDrawClip_16(
     Dest: Pointer;
     Pitch: Integer;
@@ -453,16 +356,6 @@ procedure OKGR_AlphaIndexed_AlphaDrawClip_16(
     Source: Pointer;
     constref Clip: TRect
 ); cdecl; external OkgfLibraryName name 'OKGR_AlphaIndexed_AlphaDrawClip_16';
-
-procedure OKGR_AlphaIndexed_AlphaDrawClip_Alpha_16(
-    Dest: Pointer;
-    Pitch: Integer;
-    X: Integer;
-    Y: Integer;
-    Source: Pointer;
-    constref Clip: TRect;
-    Alpha: Byte
-); cdecl; external OkgfLibraryName name 'OKGR_AlphaIndexed_AlphaDrawClip_Alpha_16';
 
 function OKGR_RotateBuf_Build(
     Width: Integer;
@@ -483,17 +376,6 @@ procedure OKGR_RotateBuf_Size(
     var Bounds: TRect
 ); cdecl; external OkgfLibraryName name 'OKGR_RotateBuf_Size';
 
-procedure OKGR_RotateBuf_Draw_DWORD(
-    Dest: Pointer;
-    DestPitch: Integer;
-    Source: Pointer;
-    SourcePitch: Integer;
-    CenterX: Integer;
-    CenterY: Integer;
-    Angle: Byte;
-    RotationMap: Pointer
-); cdecl; external OkgfLibraryName name 'OKGR_RotateBuf_Draw_DWORD';
-
 procedure OKGR_RotateBuf_Draw_BYTE(
     Dest: Pointer;
     DestPitch: Integer;
@@ -504,18 +386,6 @@ procedure OKGR_RotateBuf_Draw_BYTE(
     Angle: Byte;
     RotationMap: Pointer
 ); cdecl; external OkgfLibraryName name 'OKGR_RotateBuf_Draw_BYTE';
-
-procedure OKGR_RotateBuf_DrawTransClip_WORD(
-    Dest: Pointer;
-    DestPitch: Integer;
-    Source: Pointer;
-    SourcePitch: Integer;
-    CenterX: Integer;
-    CenterY: Integer;
-    Angle: Byte;
-    RotationMap: Pointer;
-    constref Clip: TRect
-); cdecl; external OkgfLibraryName name 'OKGR_RotateBuf_DrawTransClip_WORD';
 
 function OKGR_LightBuf_Create(Width: Integer; Height: Integer): Pointer; cdecl; external OkgfLibraryName name 'OKGR_LightBuf_Create';
 
@@ -566,21 +436,6 @@ procedure OKGR_Planet2_DrawAndLight_32(
     Y: Integer
 ); cdecl; external OkgfLibraryName name 'OKGR_Planet2_DrawAndLight_32';
 
-procedure OKGR_Planet2_DrawAndLightClip_16(
-    Dest: Pointer;
-    DestPitch: Integer;
-    TemplateData: Pointer;
-    Source: Pointer;
-    SourcePitch: Integer;
-    WidthMask: Integer;
-    MapOffset: Integer;
-    LightBuffer: Pointer;
-    Palette: Pointer;
-    X: Integer;
-    Y: Integer;
-    constref Clip: TRect
-); cdecl; external OkgfLibraryName name 'OKGR_Planet2_DrawAndLightClip_16';
-
 procedure OKGR_Planet3_DrawAndLight_32(
     Dest: Pointer;
     DestPitch: Integer;
@@ -594,21 +449,6 @@ procedure OKGR_Planet3_DrawAndLight_32(
     X: Integer;
     Y: Integer
 ); cdecl; external OkgfLibraryName name 'OKGR_Planet3_DrawAndLight_32';
-
-procedure OKGR_Planet3_DrawAndLightClip_16(
-    Dest: Pointer;
-    DestPitch: Integer;
-    TemplateData: Pointer;
-    Source: Pointer;
-    SourcePitch: Integer;
-    WidthMask: Integer;
-    MapOffset: Integer;
-    LightBuffer: Pointer;
-    Palette: Pointer;
-    X: Integer;
-    Y: Integer;
-    constref Clip: TRect
-); cdecl; external OkgfLibraryName name 'OKGR_Planet3_DrawAndLightClip_16';
 
 procedure OKGR_Planet4_DrawAndLight_32(
     Dest: Pointer;
@@ -624,21 +464,6 @@ procedure OKGR_Planet4_DrawAndLight_32(
     Y: Integer
 ); cdecl; external OkgfLibraryName name 'OKGR_Planet4_DrawAndLight_32';
 
-procedure OKGR_Planet4_DrawAndLightClip_16(
-    Dest: Pointer;
-    DestPitch: Integer;
-    TemplateData: Pointer;
-    Source: Pointer;
-    SourcePitch: Integer;
-    WidthMask: Integer;
-    MapOffset: Integer;
-    LightBuffer: Pointer;
-    Palette: Pointer;
-    X: Integer;
-    Y: Integer;
-    constref Clip: TRect
-); cdecl; external OkgfLibraryName name 'OKGR_Planet4_DrawAndLightClip_16';
-
 procedure OKGR_Copy_XY_XY_WORD(
     Dest: Pointer;
     DestPitch: Integer;
@@ -651,45 +476,6 @@ procedure OKGR_Copy_XY_XY_WORD(
     Width: Integer;
     Height: Integer
 ); cdecl; external OkgfLibraryName name 'OKGR_Copy_XY_XY_WORD';
-
-procedure OKGR_PalCopy_XY_XY_WORD(
-    Dest: Pointer;
-    DestPitch: Integer;
-    DestX: Integer;
-    DestY: Integer;
-    Source: Pointer;
-    SourcePitch: Integer;
-    SourceX: Integer;
-    SourceY: Integer;
-    Palette: Pointer;
-    Width: Integer;
-    Height: Integer
-); cdecl; external OkgfLibraryName name 'OKGR_PalCopy_XY_XY_WORD';
-
-procedure OKGR_CopyTrans_XY_XY_WORD(
-    Dest: Pointer;
-    DestPitch: Integer;
-    DestX: Integer;
-    DestY: Integer;
-    Source: Pointer;
-    SourcePitch: Integer;
-    SourceX: Integer;
-    SourceY: Integer;
-    Width: Integer;
-    Height: Integer;
-    TransparentColor: Word
-); cdecl; external OkgfLibraryName name 'OKGR_CopyTrans_XY_XY_WORD';
-
-procedure OKGR_CopySingleBuf_XY_XY_WORD(
-    Pixels: Pointer;
-    Pitch: Integer;
-    DestX: Integer;
-    DestY: Integer;
-    SourceX: Integer;
-    SourceY: Integer;
-    Width: Integer;
-    Height: Integer
-); cdecl; external OkgfLibraryName name 'OKGR_CopySingleBuf_XY_XY_WORD';
 
 procedure OKGR_HACopy_XY_XY_16(
     Dest: Pointer;
@@ -704,23 +490,6 @@ procedure OKGR_HACopy_XY_XY_16(
     Height: Integer
 ); cdecl; external OkgfLibraryName name 'OKGR_HACopy_XY_XY_16';
 
-procedure OKGR_StretchGdi_WORD(
-    Dest: Pointer;
-    Width: Cardinal;
-    Height: Cardinal;
-    Source: Pointer;
-    SourceWidth: Cardinal;
-    SourceHeight: Cardinal
-); cdecl; external OkgfLibraryName name 'OKGR_StretchGdi_WORD';
-
-procedure OKGR_Fill_WORD(
-    Pixels: Pointer;
-    Pitch: Integer;
-    Width: Integer;
-    Height: Integer;
-    Color: Word
-); cdecl; external OkgfLibraryName name 'OKGR_Fill_WORD';
-
 procedure OKGF_ConvertRGBto565(
     Source: Pointer;
     Dest: Pointer;
@@ -728,24 +497,6 @@ procedure OKGF_ConvertRGBto565(
     Width: Integer;
     Height: Integer
 ); cdecl; external OkgfLibraryName name 'OKGF_ConvertRGBto565';
-
-procedure OKGF_Convert565toRGB(
-    Source: Pointer;
-    SourcePitch: Integer;
-    Dest: Pointer;
-    DestPitch: Integer;
-    Width: Integer;
-    Height: Integer
-); cdecl; external OkgfLibraryName name 'OKGF_Convert565toRGB';
-
-procedure OKGF_Convert565toBGR(
-    Source: Pointer;
-    SourcePitch: Integer;
-    Dest: Pointer;
-    DestPitch: Integer;
-    Width: Integer;
-    Height: Integer
-); cdecl; external OkgfLibraryName name 'OKGF_Convert565toBGR';
 
 procedure OKGF_Convert565toBGRA(
     Source: Pointer;
@@ -756,27 +507,6 @@ procedure OKGF_Convert565toBGRA(
     Height: Integer
 ); cdecl; external OkgfLibraryName name 'OKGF_Convert565toBGRA';
 
-procedure OKGF_Convert_8888to565(
-    Dest: Pointer;
-    DestPitch: Integer;
-    DestX: Integer;
-    DestY: Integer;
-    Source: Pointer;
-    SourcePitch: Integer;
-    SourceX: Integer;
-    SourceY: Integer;
-    Width: Integer;
-    Height: Integer
-); cdecl; external OkgfLibraryName name 'OKGF_Convert_8888to565';
-
-procedure OKGR_ShrLight_16(
-    Pixels: Pointer;
-    Pitch: Integer;
-    Width: Integer;
-    Height: Integer;
-    Shift: Integer
-); cdecl; external OkgfLibraryName name 'OKGR_ShrLight_16';
-
 procedure OKGR_ShrLightMask_16(
     Dest: Pointer;
     DestPitch: Integer;
@@ -785,25 +515,6 @@ procedure OKGR_ShrLightMask_16(
     Width: Integer;
     Height: Integer
 ); cdecl; external OkgfLibraryName name 'OKGR_ShrLightMask_16';
-
-procedure OKGR_Light_BYTE(
-    Pixels: Pointer;
-    PixelStride: Integer;
-    Pitch: Integer;
-    Width: Integer;
-    Height: Integer;
-    Alpha: Byte
-); cdecl; external OkgfLibraryName name 'OKGR_Light_BYTE';
-
-procedure OKGR_Circle_DrawClip_WORD(
-    Pixels: Pointer;
-    Pitch: Integer;
-    X: Integer;
-    Y: Integer;
-    Radius: Integer;
-    Color: Word;
-    constref Clip: TRect
-); cdecl; external OkgfLibraryName name 'OKGR_Circle_DrawClip_WORD';
 
 procedure OKGR_Circle_DrawClip_BYTE(
     Pixels: Pointer;
@@ -814,16 +525,6 @@ procedure OKGR_Circle_DrawClip_BYTE(
     Color: Byte;
     constref Clip: TRect
 ); cdecl; external OkgfLibraryName name 'OKGR_Circle_DrawClip_BYTE';
-
-procedure OKGR_Circle_DrawFillClip_WORD(
-    Pixels: Pointer;
-    Pitch: Integer;
-    X: Integer;
-    Y: Integer;
-    Radius: Integer;
-    Color: Word;
-    constref Clip: TRect
-); cdecl; external OkgfLibraryName name 'OKGR_Circle_DrawFillClip_WORD';
 
 procedure OKGR_Circle_DrawFillClip_BYTE(
     Pixels: Pointer;
@@ -876,90 +577,6 @@ procedure OKGR_Line_DrawClip_WORD(
     constref Clip: TRect
 ); cdecl; external OkgfLibraryName name 'OKGR_Line_DrawClip_WORD';
 
-function OKGR_Line_CopyToBuf_WORD(
-    Dest: Pointer;
-    Source: Pointer;
-    Pitch: Integer;
-    X1: Integer;
-    Y1: Integer;
-    X2: Integer;
-    Y2: Integer
-): Integer; cdecl; external OkgfLibraryName name 'OKGR_Line_CopyToBuf_WORD';
-
-function OKGR_Line_CopyFromBuf_WORD(
-    Source: Pointer;
-    Dest: Pointer;
-    Pitch: Integer;
-    X1: Integer;
-    Y1: Integer;
-    X2: Integer;
-    Y2: Integer
-): Integer; cdecl; external OkgfLibraryName name 'OKGR_Line_CopyFromBuf_WORD';
-
-procedure OKGR_Line_DrawClip_Alpha_16(
-    Pixels: Pointer;
-    Pitch: Integer;
-    X1: Integer;
-    Y1: Integer;
-    X2: Integer;
-    Y2: Integer;
-    Color: Word;
-    Alpha: Byte;
-    constref Clip: TRect
-); cdecl; external OkgfLibraryName name 'OKGR_Line_DrawClip_Alpha_16';
-
-procedure OKGR_AnimLine_Draw_16(
-    Pixels: Pointer;
-    Pitch: Integer;
-    X1: Integer;
-    Y1: Integer;
-    X2: Integer;
-    Y2: Integer;
-    Color: Word;
-    Phase: Integer;
-    constref Clip: TRect
-); cdecl; external OkgfLibraryName name 'OKGR_AnimLine_Draw_16';
-
-procedure OKGR_AnimShadowLine_Draw_16(
-    Pixels: Pointer;
-    Pitch: Integer;
-    X1: Integer;
-    Y1: Integer;
-    X2: Integer;
-    Y2: Integer;
-    Color: Word;
-    Phase: Integer;
-    constref Clip: TRect;
-    ShadowPixels: Pointer;
-    ShadowPitch: Integer
-); cdecl; external OkgfLibraryName name 'OKGR_AnimShadowLine_Draw_16';
-
-procedure OKGR_Alpha64Trapezium_16(
-    Pixels: Pointer;
-    Pitch: Integer;
-    X1: Integer;
-    Y1: Integer;
-    X2: Integer;
-    Y2: Integer;
-    X3: Integer;
-    X4: Integer;
-    Color: Word;
-    constref Clip: TRect
-); cdecl; external OkgfLibraryName name 'OKGR_Alpha64Trapezium_16';
-
-procedure OKGR_Alpha128Trapezium_16(
-    Pixels: Pointer;
-    Pitch: Integer;
-    X1: Integer;
-    Y1: Integer;
-    X2: Integer;
-    Y2: Integer;
-    X3: Integer;
-    X4: Integer;
-    Color: Word;
-    constref Clip: TRect
-); cdecl; external OkgfLibraryName name 'OKGR_Alpha128Trapezium_16';
-
 procedure OKGR_FillTrapezium_DWORD(
     Pixels: Pointer;
     Pitch: Integer;
@@ -989,32 +606,6 @@ procedure OKGF_Rescale(
 procedure OKGR_F5_DrawRGBA(Dest: Pointer; Pitch: Integer; Source: Pointer); cdecl; external OkgfLibraryName name 'OKGR_F5_DrawRGBA';
 
 procedure OKGR_F6_DrawRGBA(Dest: Pointer; Pitch: Integer; Source: Pointer); cdecl; external OkgfLibraryName name 'OKGR_F6_DrawRGBA';
-
-procedure OKGF_Triangle_16(
-    Pixels: Pointer;
-    Pitch: Integer;
-    X1: Integer;
-    Y1: Integer;
-    Color1: Cardinal;
-    X2: Integer;
-    Y2: Integer;
-    Color2: Cardinal;
-    X3: Integer;
-    Y3: Integer;
-    Color3: Cardinal;
-    Clip: PRect
-); cdecl; external OkgfLibraryName name 'OKGF_Triangle_16';
-
-procedure OKGF_LineIp_16(
-    Pixels: Pointer;
-    Pitch: Integer;
-    X1: Integer;
-    Y1: Integer;
-    Color1: Cardinal;
-    X2: Integer;
-    Y2: Integer;
-    Color2: Cardinal
-); cdecl; external OkgfLibraryName name 'OKGF_LineIp_16';
 
 var
 
@@ -1064,12 +655,6 @@ var
 
   PresentWithoutLimit: Boolean = False;
 
-  DisableHardwareVertexProcessing: Boolean = False;
-
-  DisableMultithreadFlag: Boolean = False;
-
-  DisableTripleBuffer: Boolean = False;
-
   ModInstallConfigs: TList = nil;
 
   ModLanguageInstallConfigs: TList = nil;
@@ -1092,10 +677,6 @@ var
 
   ShowFrameRate: Boolean = False;
 
-  RecordingFrames: Boolean = False;
-
-  RecordingFrameBuffers: TList = nil;
-
   FirstRegisteredCursor: TCursorUnit = nil;
 
   LastRegisteredCursor: TCursorUnit = nil;
@@ -1106,39 +687,21 @@ var
 
   CustomCursorEnabled: Boolean = True;
 
-  DirectXVersion: Cardinal = 0;
-
-  RecordingFrameCount: Integer = 0;
-
-  RecordingFrameInterval: Integer = 50;
-
-  LastRecordingFrameTick: Cardinal = 0;
-
   LastMouseMessageTick: Cardinal = 0;
 
   RobotBattleActive: Boolean = False;
 
   ProcessorCoreCount: Integer = 1;
 
-  Direct3D: IDirect3D9 = nil;
+  GameRenderer: TGameRenderer = nil;
 
-  Direct3DDevice: IDirect3DDevice9 = nil;
-
-  OffscreenTexture: IDirect3DTexture9 = nil;
+  OffscreenTexture: IGameImage = nil;
 
   OffscreenFillViewport: Boolean = False;
 
   UseDesktopDisplayMode: Boolean = False;
 
-  GameDisplayModeCount: Integer = 0;
-
   SelectedGameDisplayMode: Integer = -1;
-
-  SmallestGameDisplayMode: Integer = -1;
-
-  UseAutomaticRobotDisplayMode: Boolean = False;
-
-  RobotDisplayModeCount: Integer = 0;
 
   SelectedRobotDisplayMode: Integer = -1;
 
@@ -1149,8 +712,6 @@ var
   PresentationFrameRate: Cardinal = 0;
 
   RuntimeWatchdog: TThreadEC = nil;
-
-  PresentationDepth: Integer = 0;
 
   EditableSaveBlock: TBlockParEC;
 
@@ -1174,10 +735,6 @@ var
 
   BlendPixel16: TBlendPixel16;
 
-  TriangleRasterizer16: TTriangleRasterizer16;
-
-  LineRasterizer16: TLineRasterizer16;
-
   RuntimeExitCheckCallback1: procedure;
 
   RuntimeExitCheckCallback2: procedure;
@@ -1192,26 +749,11 @@ var
 
   MainRuntimeThreadId: TThreadID;
 
-type
+  DesktopDisplayMode: TGameDisplayMode;
 
-  TDisplayModeGR = object
-    Width: Cardinal;
-    Height: Cardinal;
-    RefreshRate: Cardinal;
-    Format: Cardinal;
-  end;
+  GameDisplayModes: TGameDisplayModes;
 
-var
-
-  DesktopDisplayMode: TDisplayModeGR;
-
-  Direct3DPresentParameters: TD3DPresentParameters;
-
-  PreviousPresentParameters: TD3DPresentParameters;
-
-  GameDisplayModes: array of TDisplayModeGR;
-
-  RobotDisplayModes: array of TDisplayModeGR;
+  RobotDisplayModes: TGameDisplayModes;
 
   ExtraScreenWidth: Integer;
 
@@ -1282,17 +824,6 @@ procedure Ex_OKGR_TransBuf_Draw_RGBA(Dest: Pointer; Pitch: Integer; Source: Poin
 
 procedure Ex_OKGR_TransBuf_DrawClip_WORD(Dest: Pointer; Pitch: Integer; X: Integer; Y: Integer; Source: Pointer; const Clip: TRect);
 
-procedure Ex_OKGR_TransBuf_HADrawClip_16(Dest: Pointer; Pitch: Integer; X: Integer; Y: Integer; Source: Pointer; const Clip: TRect);
-
-function Ex_OKGR_TransBuf_Build_WORD(
-    Source: Pointer;
-    Pitch: Integer;
-    Width: Integer;
-    Height: Integer;
-    Dest: Pointer;
-    TransparentColor: Word
-): Integer;
-
 function Ex_OKGR_TransBuf_BuildFromRGBA_16(Source: Pointer; Pitch: Integer; Width: Integer; Height: Integer; Dest: Pointer): Integer;
 
 procedure Ex_OKGR_TransAlphaBuf_DrawClip_WORD(Dest: Pointer; Pitch: Integer; X: Integer; Y: Integer; Source: Pointer; const Clip: TRect);
@@ -1316,20 +847,6 @@ procedure Ex_OKGR_AlphaSimpleBuf_Draw_16(
     Height: Integer
 );
 
-procedure Ex_OKGR_AlphaSimpleBufPalAlpha_Draw_16(
-    Dest: Pointer;
-    DestPitch: Integer;
-    DestX: Integer;
-    DestY: Integer;
-    Source: Pointer;
-    SourcePitch: Integer;
-    SourceX: Integer;
-    SourceY: Integer;
-    Width: Integer;
-    Height: Integer;
-    Palette: PColorRGBA
-);
-
 procedure Ex_OKGR_MaskBuf_DrawClip_DWORD(
     Dest: Pointer;
     Pitch: Integer;
@@ -1337,16 +854,6 @@ procedure Ex_OKGR_MaskBuf_DrawClip_DWORD(
     Y: Integer;
     Source: Pointer;
     Color: Cardinal;
-    const Clip: TRect
-);
-
-procedure Ex_OKGR_MaskBuf_DrawClip_WORD(
-    Dest: Pointer;
-    Pitch: Integer;
-    X: Integer;
-    Y: Integer;
-    Source: Pointer;
-    Color: Word;
     const Clip: TRect
 );
 
@@ -1360,39 +867,9 @@ procedure Ex_OKGR_TransBuf_FillAlphaClip_RGBA(
     Color: Cardinal
 );
 
-procedure Ex_OKGR_TransBuf_FillAlphaClip_16(
-    Dest: Pointer;
-    Pitch: Integer;
-    X: Integer;
-    Y: Integer;
-    Source: Pointer;
-    const Clip: TRect;
-    Color: Word
-);
-
 procedure Ex_OKGR_AlphaIndexed_CopyDrawClip_WORD(Dest: Pointer; Pitch: Integer; X: Integer; Y: Integer; Source: Pointer; const Clip: TRect);
 
-procedure Ex_OKGR_AlphaIndexed_CopyDrawClip_Alpha_16(
-    Dest: Pointer;
-    Pitch: Integer;
-    X: Integer;
-    Y: Integer;
-    Source: Pointer;
-    const Clip: TRect;
-    Alpha: Byte
-);
-
 procedure Ex_OKGR_AlphaIndexed_AlphaDrawClip_16(Dest: Pointer; Pitch: Integer; X: Integer; Y: Integer; Source: Pointer; const Clip: TRect);
-
-procedure Ex_OKGR_AlphaIndexed_AlphaDrawClip_Alpha_16(
-    Dest: Pointer;
-    Pitch: Integer;
-    X: Integer;
-    Y: Integer;
-    Source: Pointer;
-    const Clip: TRect;
-    Alpha: Byte
-);
 
 function Ex_OKGR_RotateBuf_Build(
     Width: Integer;
@@ -1407,17 +884,6 @@ procedure Ex_OKGR_RotateBuf_Free(Buffer: Pointer);
 
 procedure Ex_OKGR_RotateBuf_Size(X: Integer; Y: Integer; Angle: Byte; RotationMap: Pointer; var Bounds: TRect);
 
-procedure Ex_OKGR_RotateBuf_Draw_DWORD(
-    Dest: Pointer;
-    DestPitch: Integer;
-    Source: Pointer;
-    SourcePitch: Integer;
-    CenterX: Integer;
-    CenterY: Integer;
-    Angle: Byte;
-    RotationMap: Pointer
-);
-
 procedure Ex_OKGR_RotateBuf_Draw_BYTE(
     Dest: Pointer;
     DestPitch: Integer;
@@ -1427,18 +893,6 @@ procedure Ex_OKGR_RotateBuf_Draw_BYTE(
     Height: Integer;
     Angle: Byte;
     RotationMap: Pointer
-);
-
-procedure Ex_OKGR_RotateBuf_DrawTransClip_WORD(
-    Dest: Pointer;
-    DestPitch: Integer;
-    Source: Pointer;
-    SourcePitch: Integer;
-    CenterX: Integer;
-    CenterY: Integer;
-    Angle: Byte;
-    RotationMap: Pointer;
-    const Clip: TRect
 );
 
 function Ex_OKGR_LightBuf_Create(Width: Integer; Height: Integer): Pointer;
@@ -1485,21 +939,6 @@ procedure Ex_OKGR_Planet2_DrawAndLight_32(
     Y: Integer
 );
 
-procedure Ex_OKGR_Planet2_DrawAndLightClip_16(
-    Dest: Pointer;
-    DestPitch: Integer;
-    TemplateData: Pointer;
-    Source: Pointer;
-    SourcePitch: Integer;
-    WidthMask: Integer;
-    MapOffset: Integer;
-    LightBuffer: Pointer;
-    Palette: Pointer;
-    X: Integer;
-    Y: Integer;
-    const Clip: TRect
-);
-
 procedure Ex_OKGR_Planet3_DrawAndLight_32(
     Dest: Pointer;
     DestPitch: Integer;
@@ -1512,21 +951,6 @@ procedure Ex_OKGR_Planet3_DrawAndLight_32(
     Palette: Pointer;
     X: Integer;
     Y: Integer
-);
-
-procedure Ex_OKGR_Planet3_DrawAndLightClip_16(
-    Dest: Pointer;
-    DestPitch: Integer;
-    TemplateData: Pointer;
-    Source: Pointer;
-    SourcePitch: Integer;
-    WidthMask: Integer;
-    MapOffset: Integer;
-    LightBuffer: Pointer;
-    Palette: Pointer;
-    X: Integer;
-    Y: Integer;
-    const Clip: TRect
 );
 
 procedure Ex_OKGR_Planet4_DrawAndLight_32(
@@ -1543,21 +967,6 @@ procedure Ex_OKGR_Planet4_DrawAndLight_32(
     Y: Integer
 );
 
-procedure Ex_OKGR_Planet4_DrawAndLightClip_16(
-    Dest: Pointer;
-    DestPitch: Integer;
-    TemplateData: Pointer;
-    Source: Pointer;
-    SourcePitch: Integer;
-    WidthMask: Integer;
-    MapOffset: Integer;
-    LightBuffer: Pointer;
-    Palette: Pointer;
-    X: Integer;
-    Y: Integer;
-    const Clip: TRect
-);
-
 procedure Ex_OKGR_Copy_XY_XY_WORD(
     Dest: Pointer;
     DestPitch: Integer;
@@ -1565,45 +974,6 @@ procedure Ex_OKGR_Copy_XY_XY_WORD(
     DestY: Integer;
     Source: Pointer;
     SourcePitch: Integer;
-    SourceX: Integer;
-    SourceY: Integer;
-    Width: Integer;
-    Height: Integer
-);
-
-procedure Ex_OKGR_PalCopy_XY_XY_WORD(
-    Dest: Pointer;
-    DestPitch: Integer;
-    DestX: Integer;
-    DestY: Integer;
-    Source: Pointer;
-    SourcePitch: Integer;
-    SourceX: Integer;
-    SourceY: Integer;
-    Palette: Pointer;
-    Width: Integer;
-    Height: Integer
-);
-
-procedure Ex_OKGR_CopyTrans_XY_XY_WORD(
-    Dest: Pointer;
-    DestPitch: Integer;
-    DestX: Integer;
-    DestY: Integer;
-    Source: Pointer;
-    SourcePitch: Integer;
-    SourceX: Integer;
-    SourceY: Integer;
-    Width: Integer;
-    Height: Integer;
-    TransparentColor: Word
-);
-
-procedure Ex_OKGR_CopySingleBuf_XY_XY_WORD(
-    Pixels: Pointer;
-    Pitch: Integer;
-    DestX: Integer;
-    DestY: Integer;
     SourceX: Integer;
     SourceY: Integer;
     Width: Integer;
@@ -1623,36 +993,7 @@ procedure Ex_OKGR_HACopy_XY_XY_16(
     Height: Integer
 );
 
-procedure Ex_OKGR_StretchGdi_WORD(
-    Dest: Pointer;
-    Width: Cardinal;
-    Height: Cardinal;
-    Source: Pointer;
-    SourceWidth: Cardinal;
-    SourceHeight: Cardinal
-);
-
-procedure Ex_OKGR_Fill_WORD(Pixels: Pointer; Pitch: Integer; Width: Integer; Height: Integer; Color: Word);
-
 procedure Ex_OKGF_ConvertRGBto565(Source: Pointer; Dest: Pointer; Pitch: Integer; Width: Integer; Height: Integer);
-
-procedure Ex_OKGF_Convert565toRGB(
-    Source: Pointer;
-    SourcePitch: Integer;
-    Dest: Pointer;
-    DestPitch: Integer;
-    Width: Integer;
-    Height: Integer
-);
-
-procedure Ex_OKGF_Convert565toBGR(
-    Source: Pointer;
-    SourcePitch: Integer;
-    Dest: Pointer;
-    DestPitch: Integer;
-    Width: Integer;
-    Height: Integer
-);
 
 procedure Ex_OKGF_Convert565toBGRA(
     Source: Pointer;
@@ -1663,21 +1004,6 @@ procedure Ex_OKGF_Convert565toBGRA(
     Height: Integer
 );
 
-procedure Ex_OKGF_Convert_8888to565(
-    Dest: Pointer;
-    DestPitch: Integer;
-    DestX: Integer;
-    DestY: Integer;
-    Source: Pointer;
-    SourcePitch: Integer;
-    SourceX: Integer;
-    SourceY: Integer;
-    Width: Integer;
-    Height: Integer
-);
-
-procedure Ex_OKGR_ShrLight_16(Pixels: Pointer; Pitch: Integer; Width: Integer; Height: Integer; Shift: Integer);
-
 procedure Ex_OKGR_ShrLightMask_16(
     Dest: Pointer;
     DestPitch: Integer;
@@ -1687,18 +1013,6 @@ procedure Ex_OKGR_ShrLightMask_16(
     Height: Integer
 );
 
-procedure Ex_OKGR_Light_BYTE(Pixels: Pointer; PixelStride: Integer; Pitch: Integer; Width: Integer; Height: Integer; Alpha: Byte);
-
-procedure Ex_OKGR_Circle_DrawClip_WORD(
-    Pixels: Pointer;
-    Pitch: Integer;
-    X: Integer;
-    Y: Integer;
-    Radius: Integer;
-    Color: Word;
-    const Clip: TRect
-);
-
 procedure Ex_OKGR_Circle_DrawClip_BYTE(
     Pixels: Pointer;
     Pitch: Integer;
@@ -1706,16 +1020,6 @@ procedure Ex_OKGR_Circle_DrawClip_BYTE(
     Y: Integer;
     Radius: Integer;
     Color: Byte;
-    const Clip: TRect
-);
-
-procedure Ex_OKGR_Circle_DrawFillClip_WORD(
-    Pixels: Pointer;
-    Pitch: Integer;
-    X: Integer;
-    Y: Integer;
-    Radius: Integer;
-    Color: Word;
     const Clip: TRect
 );
 
@@ -1750,90 +1054,6 @@ procedure Ex_OKGR_Line_DrawClip_WORD(
     Y1: Integer;
     X2: Integer;
     Y2: Integer;
-    Color: Word;
-    const Clip: TRect
-);
-
-function Ex_OKGR_Line_CopyToBuf_WORD(
-    Dest: Pointer;
-    Source: Pointer;
-    Pitch: Integer;
-    X1: Integer;
-    Y1: Integer;
-    X2: Integer;
-    Y2: Integer
-): Integer;
-
-function Ex_OKGR_Line_CopyFromBuf_WORD(
-    Source: Pointer;
-    Dest: Pointer;
-    Pitch: Integer;
-    X1: Integer;
-    Y1: Integer;
-    X2: Integer;
-    Y2: Integer
-): Integer;
-
-procedure Ex_OKGR_Line_DrawClip_Alpha_16(
-    Pixels: Pointer;
-    Pitch: Integer;
-    X1: Integer;
-    Y1: Integer;
-    X2: Integer;
-    Y2: Integer;
-    Color: Word;
-    Alpha: Byte;
-    const Clip: TRect
-);
-
-procedure Ex_OKGR_AnimLine_Draw_16(
-    Pixels: Pointer;
-    Pitch: Integer;
-    X1: Integer;
-    Y1: Integer;
-    X2: Integer;
-    Y2: Integer;
-    Color: Word;
-    Phase: Integer;
-    const Clip: TRect
-);
-
-procedure Ex_OKGR_AnimShadowLine_Draw_16(
-    Pixels: Pointer;
-    Pitch: Integer;
-    X1: Integer;
-    Y1: Integer;
-    X2: Integer;
-    Y2: Integer;
-    Color: Word;
-    Phase: Integer;
-    const Clip: TRect;
-    ShadowPixels: Pointer;
-    ShadowPitch: Integer
-);
-
-procedure Ex_OKGR_Alpha64Trapezium_16(
-    Pixels: Pointer;
-    Pitch: Integer;
-    X1: Integer;
-    Y1: Integer;
-    X2: Integer;
-    Y2: Integer;
-    X3: Integer;
-    X4: Integer;
-    Color: Word;
-    const Clip: TRect
-);
-
-procedure Ex_OKGR_Alpha128Trapezium_16(
-    Pixels: Pointer;
-    Pitch: Integer;
-    X1: Integer;
-    Y1: Integer;
-    X2: Integer;
-    Y2: Integer;
-    X3: Integer;
-    X4: Integer;
     Color: Word;
     const Clip: TRect
 );
@@ -1884,8 +1104,6 @@ procedure FinalizePlatformRuntime;
 
 function HasWow64Support: Boolean;
 
-procedure ApplyMainWindowGeometry;
-
 procedure ShowAndFocusMainWindow;
 
 procedure LoadDatConfigAndModOverrides;
@@ -1902,15 +1120,11 @@ function GetNormalGameLayoutSize: TPoint;
 
 function GetMobileHudLayoutSize: TPoint;
 
-procedure ConfigureDefaultRenderState;
+procedure InitializeGameRenderer;
 
-procedure PreparePresentationParameters;
+procedure ResetGameRenderer;
 
-procedure GR_DXInit;
-
-procedure GR_DXReset;
-
-procedure FreeScreenRenderBuffers;
+procedure FreeRenderBuffers;
 
 procedure ApplyGammaRamp(Brightness: Single; Contrast: Single);
 
@@ -1920,15 +1134,15 @@ function ApplyPendingDisplayChange: Boolean;
 
 function MainWindowProc(Window: Cardinal; Message: Cardinal; WParam: Cardinal; LParam: Integer): Integer; stdcall;
 
-function BeginFramePresentation: Boolean;
+function BeginFramePresentation(Tick: Cardinal): Boolean;
 
-procedure EndFramePresentation;
+procedure PresentFrameIfDue;
 
 procedure PresentScreenBuffer;
 
 procedure DrawOffscreenTexture;
 
-procedure CaptureScreenBackground(ApplyEffects: Boolean; UnusedOption: Byte);
+procedure CaptureScreenBackground(ApplyEffects: Boolean);
 
 procedure CaptureSavePreview;
 
@@ -1936,74 +1150,9 @@ procedure FreeSavePreviewBuffers;
 
 procedure CopyBgraToRgb24(Dest: Pointer; DestPitch: Integer; Source: Pointer; SourcePitch: Integer; Width: Integer; Height: Integer);
 
-procedure CaptureRecordingFrame;
-
-procedure FlushRecordingFrames;
-
-procedure DrawTransparentBuffer16(Dest: Pointer; Pitch: Integer; X: Integer; Y: Integer; Source: Pointer; Clip: TRect; HalfAlpha: Boolean);
-
-procedure CopyPalettedBuffer16Clipped(
-    Dest: Pointer;
-    DestPitch: Integer;
-    X: Integer;
-    Y: Integer;
-    Source: Pointer;
-    Palette: Pointer;
-    SourcePitch: Integer;
-    Width: Integer;
-    Height: Integer;
-    Clip: TRect
+procedure DrawBitmapTo565(
+    Dest: Pointer; Pitch, X, Y: Integer; Source: TGraphBufGR; const Clip: TRect; HalfAlpha: Boolean = False
 );
-
-procedure CopyGraphBuffer16Clipped(
-    Dest: Pointer;
-    DestPitch: Integer;
-    X: Integer;
-    Y: Integer;
-    Source: TGraphBufGR;
-    Clip: TRect;
-    HalfAlpha: Boolean;
-    UnusedOption: Boolean
-);
-
-procedure CopyBuffer16Clipped(
-    Dest: Pointer;
-    DestPitch: Integer;
-    X: Integer;
-    Y: Integer;
-    Source: Pointer;
-    SourcePitch: Integer;
-    Width: Integer;
-    Height: Integer;
-    Clip: TRect;
-    UnusedOption: Boolean
-);
-
-procedure CopyTransparentGraphBuffer16Clipped(
-    Dest: Pointer;
-    DestPitch: Integer;
-    X: Integer;
-    Y: Integer;
-    Source: TGraphBufGR;
-    Clip: TRect;
-    TransparentColor: Word
-);
-
-procedure DrawAlphaGraphBuffer16Clipped(Dest: Pointer; DestPitch: Integer; X: Integer; Y: Integer; Source: TGraphBufGR; Clip: TRect);
-
-procedure DrawAlphaBuffer16Clipped(
-    Dest: Pointer;
-    DestPitch: Integer;
-    X: Integer;
-    Y: Integer;
-    Source: Pointer;
-    SourcePitch: Integer;
-    Width: Integer;
-    Height: Integer;
-    Clip: TRect
-);
-
-procedure DrawPaletteAlphaBuffer16Clipped(Dest: Pointer; DestPitch: Integer; X: Integer; Y: Integer; Source: TGraphBufPalGR; Clip: TRect);
 
 procedure ExpandPaletteToBgra(
     Dest: Pointer;
@@ -2013,20 +1162,6 @@ procedure ExpandPaletteToBgra(
     Source: Pointer;
     SourcePitch: Integer;
     Palette: Pointer
-);
-
-procedure BlendPaletteBuffer16Clipped(Dest: Pointer; DestPitch: Integer; X: Integer; Y: Integer; Source: TGraphBufPalGR; Clip: TRect);
-
-procedure DrawGradientLine16Clipped(
-    Pixels: Pointer;
-    Pitch: Integer;
-    X1: Integer;
-    Y1: Integer;
-    Color1: Cardinal;
-    X2: Integer;
-    Y2: Integer;
-    Color2: Cardinal;
-    Clip: TRect
 );
 
 function IsVirtualKeyDown(Key: Integer): Boolean;
@@ -2064,8 +1199,6 @@ function ReadRegistryText(Root: PtrUInt; KeyPath: WideString; ValueName: WideStr
 
 procedure RaiseWideMessage(const Message: WideString);
 
-function Direct3DErrorText(Code: Integer): AnsiString;
-
 function FormatUnixDateTime(Value: Cardinal): WideString;
 
 procedure LoadInformationColorTags;
@@ -2082,13 +1215,10 @@ function GetClipboardWideText: WideString;
 
 procedure SetClipboardWideText(Text: WideString);
 
-procedure LogPresentationParameters;
-
 implementation
 
 uses
   GameDiagnostics,
-  GameGraphics,
   GameAudio,
   aSaveLoad,
   aScript,
@@ -2101,7 +1231,6 @@ uses
   GameInput,
   SDL2,
   GI_Main,
-  DirectXRenderException,
   aPacket,
   DateUtils,
   Robot,
@@ -2717,26 +1846,6 @@ begin
   end;
 end;
 
-procedure Ex_OKGR_TransBuf_HADrawClip_16(Dest: Pointer; Pitch, X, Y: Integer; Source: Pointer; const Clip: TRect);
-begin
-  try
-    OKGR_TransBuf_HADrawClip_16(Dest, Pitch, X, Y, Source, Clip);
-  except
-    AddCurrentGameExceptionContext('OKGR_TransBuf_HADrawClip_16');
-    raise;
-  end;
-end;
-
-function Ex_OKGR_TransBuf_Build_WORD(Source: Pointer; Pitch, Width, Height: Integer; Dest: Pointer; TransparentColor: Word): Integer;
-begin
-  try
-    Result := OKGR_TransBuf_Build_WORD(Source, Pitch, Width, Height, Dest, TransparentColor);
-  except
-    AddCurrentGameExceptionContext('OKGR_TransBuf_Build_WORD');
-    raise;
-  end;
-end;
-
 function Ex_OKGR_TransBuf_BuildFromRGBA_16(Source: Pointer; Pitch, Width, Height: Integer; Dest: Pointer): Integer;
 begin
   try
@@ -2802,38 +1911,12 @@ begin
   end;
 end;
 
-procedure Ex_OKGR_AlphaSimpleBufPalAlpha_Draw_16(
-    Dest: Pointer;
-    DestPitch, DestX, DestY: Integer;
-    Source: Pointer;
-    SourcePitch, SourceX, SourceY, Width, Height: Integer;
-    Palette: PColorRGBA
-);
-begin
-  try
-    OKGR_AlphaSimpleBufPalAlpha_Draw_16(Dest, DestPitch, DestX, DestY, Source, SourcePitch, SourceX, SourceY, Width, Height, Palette);
-  except
-    AddCurrentGameExceptionContext('OKGR_AlphaSimpleBufPalAlpha_Draw_16');
-    raise;
-  end;
-end;
-
 procedure Ex_OKGR_MaskBuf_DrawClip_DWORD(Dest: Pointer; Pitch, X, Y: Integer; Source: Pointer; Color: Cardinal; const Clip: TRect);
 begin
   try
     OKGR_MaskBuf_DrawClip_DWORD(Dest, Pitch, X, Y, Source, Color, Clip);
   except
     AddCurrentGameExceptionContext('OKGR_MaskBuf_DrawClip_DWORD');
-    raise;
-  end;
-end;
-
-procedure Ex_OKGR_MaskBuf_DrawClip_WORD(Dest: Pointer; Pitch, X, Y: Integer; Source: Pointer; Color: Word; const Clip: TRect);
-begin
-  try
-    OKGR_MaskBuf_DrawClip_WORD(Dest, Pitch, X, Y, Source, Color, Clip);
-  except
-    AddCurrentGameExceptionContext('OKGR_MaskBuf_DrawClip_WORD');
     raise;
   end;
 end;
@@ -2848,16 +1931,6 @@ begin
   end;
 end;
 
-procedure Ex_OKGR_TransBuf_FillAlphaClip_16(Dest: Pointer; Pitch, X, Y: Integer; Source: Pointer; const Clip: TRect; Color: Word);
-begin
-  try
-    OKGR_TransBuf_FillAlphaClip_16(Dest, Pitch, X, Y, Source, Clip, Color);
-  except
-    AddCurrentGameExceptionContext('OKGR_TransBuf_FillAlphaClip_16');
-    raise;
-  end;
-end;
-
 procedure Ex_OKGR_AlphaIndexed_CopyDrawClip_WORD(Dest: Pointer; Pitch, X, Y: Integer; Source: Pointer; const Clip: TRect);
 begin
   try
@@ -2868,32 +1941,12 @@ begin
   end;
 end;
 
-procedure Ex_OKGR_AlphaIndexed_CopyDrawClip_Alpha_16(Dest: Pointer; Pitch, X, Y: Integer; Source: Pointer; const Clip: TRect; Alpha: Byte);
-begin
-  try
-    OKGR_AlphaIndexed_CopyDrawClip_Alpha_16(Dest, Pitch, X, Y, Source, Clip, Alpha);
-  except
-    AddCurrentGameExceptionContext('OKGR_AlphaIndexed_CopyDrawClip_Alpha_16');
-    raise;
-  end;
-end;
-
 procedure Ex_OKGR_AlphaIndexed_AlphaDrawClip_16(Dest: Pointer; Pitch, X, Y: Integer; Source: Pointer; const Clip: TRect);
 begin
   try
     OKGR_AlphaIndexed_AlphaDrawClip_16(Dest, Pitch, X, Y, Source, Clip);
   except
     AddCurrentGameExceptionContext('OKGR_AlphaIndexed_AlphaDrawClip_16');
-    raise;
-  end;
-end;
-
-procedure Ex_OKGR_AlphaIndexed_AlphaDrawClip_Alpha_16(Dest: Pointer; Pitch, X, Y: Integer; Source: Pointer; const Clip: TRect; Alpha: Byte);
-begin
-  try
-    OKGR_AlphaIndexed_AlphaDrawClip_Alpha_16(Dest, Pitch, X, Y, Source, Clip, Alpha);
-  except
-    AddCurrentGameExceptionContext('OKGR_AlphaIndexed_AlphaDrawClip_Alpha_16');
     raise;
   end;
 end;
@@ -2928,23 +1981,6 @@ begin
   end;
 end;
 
-procedure Ex_OKGR_RotateBuf_Draw_DWORD(
-    Dest: Pointer;
-    DestPitch: Integer;
-    Source: Pointer;
-    SourcePitch, CenterX, CenterY: Integer;
-    Angle: Byte;
-    RotationMap: Pointer
-);
-begin
-  try
-    OKGR_RotateBuf_Draw_DWORD(Dest, DestPitch, Source, SourcePitch, CenterX, CenterY, Angle, RotationMap);
-  except
-    AddCurrentGameExceptionContext('OKGR_RotateBuf_Draw_DWORD');
-    raise;
-  end;
-end;
-
 procedure Ex_OKGR_RotateBuf_Draw_BYTE(
     Dest: Pointer;
     DestPitch: Integer;
@@ -2958,24 +1994,6 @@ begin
     OKGR_RotateBuf_Draw_BYTE(Dest, DestPitch, Source, SourcePitch, Width, Height, Angle, RotationMap);
   except
     AddCurrentGameExceptionContext('OKGR_RotateBuf_Draw_BYTE');
-    raise;
-  end;
-end;
-
-procedure Ex_OKGR_RotateBuf_DrawTransClip_WORD(
-    Dest: Pointer;
-    DestPitch: Integer;
-    Source: Pointer;
-    SourcePitch, CenterX, CenterY: Integer;
-    Angle: Byte;
-    RotationMap: Pointer;
-    const Clip: TRect
-);
-begin
-  try
-    OKGR_RotateBuf_DrawTransClip_WORD(Dest, DestPitch, Source, SourcePitch, CenterX, CenterY, Angle, RotationMap, Clip);
-  except
-    AddCurrentGameExceptionContext('OKGR_RotateBuf_DrawTransClip_WORD');
     raise;
   end;
 end;
@@ -3078,37 +2096,6 @@ begin
   end;
 end;
 
-procedure Ex_OKGR_Planet2_DrawAndLightClip_16(
-    Dest: Pointer;
-    DestPitch: Integer;
-    TemplateData, Source: Pointer;
-    SourcePitch, WidthMask, MapOffset: Integer;
-    LightBuffer, Palette: Pointer;
-    X, Y: Integer;
-    const Clip: TRect
-);
-begin
-  try
-    OKGR_Planet2_DrawAndLightClip_16(
-        Dest,
-        DestPitch,
-        TemplateData,
-        Source,
-        SourcePitch,
-        WidthMask,
-        MapOffset,
-        LightBuffer,
-        Palette,
-        X,
-        Y,
-        Clip
-    );
-  except
-    AddCurrentGameExceptionContext('OKGR_Planet2_DrawAndLightClip_16');
-    raise;
-  end;
-end;
-
 procedure Ex_OKGR_Planet3_DrawAndLight_32(
     Dest: Pointer;
     DestPitch: Integer;
@@ -3122,37 +2109,6 @@ begin
     OKGR_Planet3_DrawAndLight_32(Dest, DestPitch, TemplateData, Source, SourcePitch, WidthMask, MapOffset, LightBuffer, Palette, X, Y);
   except
     AddCurrentGameExceptionContext('OKGR_Planet3_DrawAndLight_32');
-    raise;
-  end;
-end;
-
-procedure Ex_OKGR_Planet3_DrawAndLightClip_16(
-    Dest: Pointer;
-    DestPitch: Integer;
-    TemplateData, Source: Pointer;
-    SourcePitch, WidthMask, MapOffset: Integer;
-    LightBuffer, Palette: Pointer;
-    X, Y: Integer;
-    const Clip: TRect
-);
-begin
-  try
-    OKGR_Planet3_DrawAndLightClip_16(
-        Dest,
-        DestPitch,
-        TemplateData,
-        Source,
-        SourcePitch,
-        WidthMask,
-        MapOffset,
-        LightBuffer,
-        Palette,
-        X,
-        Y,
-        Clip
-    );
-  except
-    AddCurrentGameExceptionContext('OKGR_Planet3_DrawAndLightClip_16');
     raise;
   end;
 end;
@@ -3174,37 +2130,6 @@ begin
   end;
 end;
 
-procedure Ex_OKGR_Planet4_DrawAndLightClip_16(
-    Dest: Pointer;
-    DestPitch: Integer;
-    TemplateData, Source: Pointer;
-    SourcePitch, WidthMask, MapOffset: Integer;
-    LightBuffer, Palette: Pointer;
-    X, Y: Integer;
-    const Clip: TRect
-);
-begin
-  try
-    OKGR_Planet4_DrawAndLightClip_16(
-        Dest,
-        DestPitch,
-        TemplateData,
-        Source,
-        SourcePitch,
-        WidthMask,
-        MapOffset,
-        LightBuffer,
-        Palette,
-        X,
-        Y,
-        Clip
-    );
-  except
-    AddCurrentGameExceptionContext('OKGR_Planet4_DrawAndLightClip_16');
-    raise;
-  end;
-end;
-
 procedure Ex_OKGR_Copy_XY_XY_WORD(
     Dest: Pointer;
     DestPitch, DestX, DestY: Integer;
@@ -3216,49 +2141,6 @@ begin
     OKGR_Copy_XY_XY_WORD(Dest, DestPitch, DestX, DestY, Source, SourcePitch, SourceX, SourceY, Width, Height);
   except
     AddCurrentGameExceptionContext('OKGR_Copy_XY_XY_WORD');
-    raise;
-  end;
-end;
-
-procedure Ex_OKGR_PalCopy_XY_XY_WORD(
-    Dest: Pointer;
-    DestPitch, DestX, DestY: Integer;
-    Source: Pointer;
-    SourcePitch, SourceX, SourceY: Integer;
-    Palette: Pointer;
-    Width, Height: Integer
-);
-begin
-  try
-    OKGR_PalCopy_XY_XY_WORD(Dest, DestPitch, DestX, DestY, Source, SourcePitch, SourceX, SourceY, Palette, Width, Height);
-  except
-    AddCurrentGameExceptionContext('OKGR_PalCopy_XY_XY_WORD');
-    raise;
-  end;
-end;
-
-procedure Ex_OKGR_CopyTrans_XY_XY_WORD(
-    Dest: Pointer;
-    DestPitch, DestX, DestY: Integer;
-    Source: Pointer;
-    SourcePitch, SourceX, SourceY, Width, Height: Integer;
-    TransparentColor: Word
-);
-begin
-  try
-    OKGR_CopyTrans_XY_XY_WORD(Dest, DestPitch, DestX, DestY, Source, SourcePitch, SourceX, SourceY, Width, Height, TransparentColor);
-  except
-    AddCurrentGameExceptionContext('OKGR_CopyTrans_XY_XY_WORD');
-    raise;
-  end;
-end;
-
-procedure Ex_OKGR_CopySingleBuf_XY_XY_WORD(Pixels: Pointer; Pitch, DestX, DestY, SourceX, SourceY, Width, Height: Integer);
-begin
-  try
-    OKGR_CopySingleBuf_XY_XY_WORD(Pixels, Pitch, DestX, DestY, SourceX, SourceY, Width, Height);
-  except
-    AddCurrentGameExceptionContext('OKGR_CopySingleBuf_XY_XY_WORD');
     raise;
   end;
 end;
@@ -3278,52 +2160,12 @@ begin
   end;
 end;
 
-procedure Ex_OKGR_StretchGdi_WORD(Dest: Pointer; Width, Height: Cardinal; Source: Pointer; SourceWidth, SourceHeight: Cardinal);
-begin
-  try
-    OKGR_StretchGdi_WORD(Dest, Width, Height, Source, SourceWidth, SourceHeight);
-  except
-    AddCurrentGameExceptionContext('OKGR_StretchGdi_WORD');
-    raise;
-  end;
-end;
-
-procedure Ex_OKGR_Fill_WORD(Pixels: Pointer; Pitch, Width, Height: Integer; Color: Word);
-begin
-  try
-    OKGR_Fill_WORD(Pixels, Pitch, Width, Height, Color);
-  except
-    AddCurrentGameExceptionContext('OKGR_Fill_WORD');
-    raise;
-  end;
-end;
-
 procedure Ex_OKGF_ConvertRGBto565(Source, Dest: Pointer; Pitch, Width, Height: Integer);
 begin
   try
     OKGF_ConvertRGBto565(Source, Dest, Pitch, Width, Height);
   except
     AddCurrentGameExceptionContext('OKGF_ConvertRGBto565');
-    raise;
-  end;
-end;
-
-procedure Ex_OKGF_Convert565toRGB(Source: Pointer; SourcePitch: Integer; Dest: Pointer; DestPitch, Width, Height: Integer);
-begin
-  try
-    OKGF_Convert565toRGB(Source, SourcePitch, Dest, DestPitch, Width, Height);
-  except
-    AddCurrentGameExceptionContext('OKGF_Convert565toRGB');
-    raise;
-  end;
-end;
-
-procedure Ex_OKGF_Convert565toBGR(Source: Pointer; SourcePitch: Integer; Dest: Pointer; DestPitch, Width, Height: Integer);
-begin
-  try
-    OKGF_Convert565toBGR(Source, SourcePitch, Dest, DestPitch, Width, Height);
-  except
-    AddCurrentGameExceptionContext('OKGF_Convert565toBGR');
     raise;
   end;
 end;
@@ -3338,31 +2180,6 @@ begin
   end;
 end;
 
-procedure Ex_OKGF_Convert_8888to565(
-    Dest: Pointer;
-    DestPitch, DestX, DestY: Integer;
-    Source: Pointer;
-    SourcePitch, SourceX, SourceY, Width, Height: Integer
-);
-begin
-  try
-    OKGF_Convert_8888to565(Dest, DestPitch, DestX, DestY, Source, SourcePitch, SourceX, SourceY, Width, Height);
-  except
-    AddCurrentGameExceptionContext('OKGF_Convert_8888to565');
-    raise;
-  end;
-end;
-
-procedure Ex_OKGR_ShrLight_16(Pixels: Pointer; Pitch, Width, Height, Shift: Integer);
-begin
-  try
-    OKGR_ShrLight_16(Pixels, Pitch, Width, Height, Shift);
-  except
-    AddCurrentGameExceptionContext('OKGR_ShrLight_16');
-    raise;
-  end;
-end;
-
 procedure Ex_OKGR_ShrLightMask_16(Dest: Pointer; DestPitch: Integer; Source: Pointer; SourcePitch, Width, Height: Integer);
 begin
   try
@@ -3373,42 +2190,12 @@ begin
   end;
 end;
 
-procedure Ex_OKGR_Light_BYTE(Pixels: Pointer; PixelStride, Pitch, Width, Height: Integer; Alpha: Byte);
-begin
-  try
-    OKGR_Light_BYTE(Pixels, PixelStride, Pitch, Width, Height, Alpha);
-  except
-    AddCurrentGameExceptionContext('OKGR_Light_BYTE');
-    raise;
-  end;
-end;
-
-procedure Ex_OKGR_Circle_DrawClip_WORD(Pixels: Pointer; Pitch, X, Y, Radius: Integer; Color: Word; const Clip: TRect);
-begin
-  try
-    OKGR_Circle_DrawClip_WORD(Pixels, Pitch, X, Y, Radius, Color, Clip);
-  except
-    AddCurrentGameExceptionContext('OKGR_Circle_DrawClip_WORD');
-    raise;
-  end;
-end;
-
 procedure Ex_OKGR_Circle_DrawClip_BYTE(Pixels: Pointer; Pitch, X, Y, Radius: Integer; Color: Byte; const Clip: TRect);
 begin
   try
     OKGR_Circle_DrawClip_BYTE(Pixels, Pitch, X, Y, Radius, Color, Clip);
   except
     AddCurrentGameExceptionContext('OKGR_Circle_DrawClip_BYTE');
-    raise;
-  end;
-end;
-
-procedure Ex_OKGR_Circle_DrawFillClip_WORD(Pixels: Pointer; Pitch, X, Y, Radius: Integer; Color: Word; const Clip: TRect);
-begin
-  try
-    OKGR_Circle_DrawFillClip_WORD(Pixels, Pitch, X, Y, Radius, Color, Clip);
-  except
-    AddCurrentGameExceptionContext('OKGR_Circle_DrawFillClip_WORD');
     raise;
   end;
 end;
@@ -3465,84 +2252,6 @@ begin
     OKGR_Line_DrawClip_WORD(Pixels, Pitch, X1, Y1, X2, Y2, Color, Clip);
   except
     AddCurrentGameExceptionContext('OKGR_Line_DrawClip_WORD');
-    raise;
-  end;
-end;
-
-function Ex_OKGR_Line_CopyToBuf_WORD(Dest, Source: Pointer; Pitch, X1, Y1, X2, Y2: Integer): Integer;
-begin
-  try
-    Result := OKGR_Line_CopyToBuf_WORD(Dest, Source, Pitch, X1, Y1, X2, Y2);
-  except
-    AddCurrentGameExceptionContext('OKGR_Line_CopyToBuf_WORD');
-    raise;
-  end;
-end;
-
-function Ex_OKGR_Line_CopyFromBuf_WORD(Source, Dest: Pointer; Pitch, X1, Y1, X2, Y2: Integer): Integer;
-begin
-  try
-    Result := OKGR_Line_CopyFromBuf_WORD(Source, Dest, Pitch, X1, Y1, X2, Y2);
-  except
-    AddCurrentGameExceptionContext('OKGR_Line_CopyFromBuf_WORD');
-    raise;
-  end;
-end;
-
-procedure Ex_OKGR_Line_DrawClip_Alpha_16(Pixels: Pointer; Pitch, X1, Y1, X2, Y2: Integer; Color: Word; Alpha: Byte; const Clip: TRect);
-begin
-  try
-    OKGR_Line_DrawClip_Alpha_16(Pixels, Pitch, X1, Y1, X2, Y2, Color, Alpha, Clip);
-  except
-    AddCurrentGameExceptionContext('OKGR_Line_DrawClip_Alpha_16');
-    raise;
-  end;
-end;
-
-procedure Ex_OKGR_AnimLine_Draw_16(Pixels: Pointer; Pitch, X1, Y1, X2, Y2: Integer; Color: Word; Phase: Integer; const Clip: TRect);
-begin
-  try
-    OKGR_AnimLine_Draw_16(Pixels, Pitch, X1, Y1, X2, Y2, Color, Phase, Clip);
-  except
-    AddCurrentGameExceptionContext('OKGR_AnimLine_Draw_16');
-    raise;
-  end;
-end;
-
-procedure Ex_OKGR_AnimShadowLine_Draw_16(
-    Pixels: Pointer;
-    Pitch, X1, Y1, X2, Y2: Integer;
-    Color: Word;
-    Phase: Integer;
-    const Clip: TRect;
-    ShadowPixels: Pointer;
-    ShadowPitch: Integer
-);
-begin
-  try
-    OKGR_AnimShadowLine_Draw_16(Pixels, Pitch, X1, Y1, X2, Y2, Color, Phase, Clip, ShadowPixels, ShadowPitch);
-  except
-    AddCurrentGameExceptionContext('OKGR_AnimShadowLine_Draw_16');
-    raise;
-  end;
-end;
-
-procedure Ex_OKGR_Alpha64Trapezium_16(Pixels: Pointer; Pitch, X1, Y1, X2, Y2, X3, X4: Integer; Color: Word; const Clip: TRect);
-begin
-  try
-    OKGR_Alpha64Trapezium_16(Pixels, Pitch, X1, Y1, X2, Y2, X3, X4, Color, Clip);
-  except
-    AddCurrentGameExceptionContext('OKGR_Alpha64Trapezium_16');
-    raise;
-  end;
-end;
-
-procedure Ex_OKGR_Alpha128Trapezium_16(Pixels: Pointer; Pitch, X1, Y1, X2, Y2, X3, X4: Integer; Color: Word; const Clip: TRect);
-begin
-  try
-    OKGR_Alpha128Trapezium_16(Pixels, Pitch, X1, Y1, X2, Y2, X3, X4, Color, Clip);
-  except
-    AddCurrentGameExceptionContext('OKGR_Alpha128Trapezium_16');
     raise;
   end;
 end;
@@ -3626,7 +2335,6 @@ begin
   DirectSoundCreate := CreateGameSound;
   DirectSoundEnumerate := EnumerateGameSound;
   DebugCommandMessage := $C000;
-  DirectXVersion := $090000;
   CopyGameFile('#ship_c.dbf', '#ship.dbf');
   LogGameMessage(gllInfo, 'startup', 'Game data compatibility version=' + GameVersionText);
   PerformanceCounterFrequency := SDL_GetPerformanceFrequency;
@@ -3756,8 +2464,7 @@ begin
   FinalizePackageCollection;
   // Drop every device-owned image before SDL destroys its renderer.
   OffscreenTexture := nil;
-  Direct3DDevice := nil;
-  Direct3D := nil;
+  FreeAndNil(GameRenderer);
   CloseGameWindow;
   MainWindowHandle := 0;
 end;
@@ -3802,66 +2509,32 @@ end;
 
 procedure ApplyMainWindowGeometry;
 var
-  Style: Cardinal;
-  Width, Height: Integer;
-  Bounds: TRect;
+  Position: TPoint;
+  Setting: WideString;
+  Bordered: Boolean;
 begin
-  if AlternateViewportEnabled then
-  begin
-    Width := PresentationWidth;
-    Height := PresentationHeight;
-  end
-  else
-  begin
-    Width := GameScreenWidth;
-    Height := GameScreenHeight;
-  end;
-  if Direct3DPresentParameters.Windowed then
-  begin
-    if (UserSettingsConfig.CountParams('ShowCaption') > 0)
-        and not ParseEnabledNameGI(TrimWideString(UserSettingsConfig.GetParamByPathOrMarker('ShowCaption'))) then
-      Style := $10000000
-    else
-      Style := $10CA0000;
-    if UserSettingsConfig.CountParams('OverrideWindowPosition') > 0 then
-    begin
-      Bounds.Left :=
-          ExtractSignedDigitsToIntW(
-              ExtractDelimitedPartW(TrimWideString(UserSettingsConfig.GetParamByPathOrMarker('OverrideWindowPosition')), 0, ',')
-          );
-      Bounds.Top :=
-          ExtractSignedDigitsToIntW(
-              ExtractDelimitedPartW(TrimWideString(UserSettingsConfig.GetParamByPathOrMarker('OverrideWindowPosition')), 1, ',')
-          );
-    end
-    else
-    begin
-      Bounds.Left := SDL_WINDOWPOS_CENTERED or GameDisplayIndex;
-      Bounds.Top := Bounds.Left;
-    end;
-    Bounds.Right := Bounds.Left + Width;
-    Bounds.Bottom := Bounds.Top + Height;
-  end
-  else
-  begin
-    Style := $90080000;
-    Bounds.Left := 0;
-    Bounds.Top := 0;
-    Bounds.Right := Width;
-    Bounds.Bottom := Height;
-  end;
   // Window changes preserve the current target, so recover a pending SDL loss
   // before that handle can be saved and rebound by OpenGameWindow.
-  if Direct3DDevice <> nil then
-    Direct3DDevice.TestCooperativeLevel;
-  OpenGameWindow(Width, Height, Direct3DPresentParameters.Windowed, VSyncEnabled);
-  if Direct3DPresentParameters.Windowed then
+  if GameRenderer <> nil then
+    GameRenderer.PrepareTarget;
+  OpenGameWindow(GameScreenWidth, GameScreenHeight, WindowedModeRequested, VSyncEnabled);
+  if not WindowedModeRequested then
+    Exit;
+  Position.X := SDL_WINDOWPOS_CENTERED or GameDisplayIndex;
+  Position.Y := Position.X;
+  if UserSettingsConfig.CountParams('OverrideWindowPosition') > 0 then
   begin
-    SDL_SetWindowPosition(GameSDLWindow, Bounds.Left, Bounds.Top);
-    SDL_SetWindowBordered(GameSDLWindow, Ord(Style <> $10000000));
-    // A saved position may target another monitor or lie outside today's desktop.
-    FitGameWindowToDesktop;
+    Setting := TrimWideString(UserSettingsConfig.GetParamByPathOrMarker('OverrideWindowPosition'));
+    Position.X := ExtractSignedDigitsToIntW(ExtractDelimitedPartW(Setting, 0, ','));
+    Position.Y := ExtractSignedDigitsToIntW(ExtractDelimitedPartW(Setting, 1, ','));
   end;
+  Bordered :=
+      (UserSettingsConfig.CountParams('ShowCaption') = 0)
+          or ParseEnabledNameGI(TrimWideString(UserSettingsConfig.GetParamByPathOrMarker('ShowCaption')));
+  SDL_SetWindowPosition(GameSDLWindow, Position.X, Position.Y);
+  SDL_SetWindowBordered(GameSDLWindow, Ord(Bordered));
+  // A saved position may target another monitor or lie outside today's desktop.
+  FitGameWindowToDesktop;
 end;
 
 procedure ShowAndFocusMainWindow;
@@ -4016,8 +2689,7 @@ procedure InitializeRuntimeAndSettings;
 var
   DetailText, Text, ExtraText: WideString;
   Block: TBlockParEC;
-  Index, Count, BufferSize: Integer;
-  Frame: Pointer;
+  Index, Count: Integer;
   Cursor: TCursorUnit;
 {$IFDEF MSWINDOWS}
   Reg: TRegistry;
@@ -4125,11 +2797,6 @@ begin
     UserSettingsConfig.LoadFromTextFileWithEncodingProbe(PWideChar(Text), True);
     UserSettingsConfig.AddParam('CurrentVersion', GameVersionText);
     UserSettingsConfig.AddParam('VideoMemSizeLimit', '256');
-    if RunningUnderWine then
-    begin
-      UserSettingsConfig.AddParam('RunOnWineWithoutWarning', 'True');
-      ShowWineWarning := True;
-    end;
     UserSettingsConfig.SaveTextFile(PWideChar(Text), True, False);
   end
   else
@@ -4139,7 +2806,6 @@ begin
     begin
       LogGameMessage(gllInfo, 'config', 'Updating user configuration: ' + Text);
       UserSettingsConfig.AddParam('CurrentVersion', GameVersionText);
-      UserSettingsConfig.SetOrAddParam('HardwareRender', 'True');
       UserSettingsConfig.SetOrAddParam('MultiThread', 'False');
       UserSettingsConfig.SaveTextFile(PWideChar(Text), True, False);
     end
@@ -4159,17 +2825,6 @@ begin
       UserSettingsConfig.AddParam('VideoMemSizeLimit', '256');
       UserSettingsConfig.SaveTextFile(PWideChar(Text), True, False);
     end;
-    if RunningUnderWine then
-      if (UserSettingsConfig.CountParams('RunOnWineWithoutWarning') = 0)
-          or not ParseEnabledNameGI(TrimWideString(UserSettingsConfig.GetParamByPathOrMarker('RunOnWineWithoutWarning'))) then
-      begin
-        if UserSettingsConfig.CountParams('RunOnWineWithoutWarning') = 0 then
-          UserSettingsConfig.AddParam('RunOnWineWithoutWarning', 'True')
-        else
-          UserSettingsConfig.SetOrAddParam('RunOnWineWithoutWarning', 'True');
-        UserSettingsConfig.SaveTextFile(PWideChar(Text), True, False);
-        ShowWineWarning := True;
-      end;
   end;
   ConfigureGameUi(
       TGameUiMode(
@@ -4315,7 +2970,7 @@ begin
       UserSettingsConfig.SaveTextFile(PWideChar(Text), True, False);
       ShowXonarWarning := True;
     end;
-  GR_DXInit;
+  InitializeGameRenderer;
   ShowAndFocusMainWindow;
   if not ShowSystemMouse then
     ShowGameCursor(False);
@@ -4339,31 +2994,6 @@ begin
     WriteWordEC(AddPointerOffset(InterfaceBlendPalette, 2 * Index), CurrentPixelFormat.PackRgbBytes(8, 32, 255));
     BlendPixel16(AddPointerOffset(InterfaceBlendPalette, 2 * Index), CurrentPixelFormat.PackRgbBytes(200, 128, 128), Index);
   end;
-  if RecordingFrameBuffers <> nil then
-  begin
-    for Index := 0 to RecordingFrameBuffers.Count - 1 do
-      FreeEC(RecordingFrameBuffers[Index]);
-    RecordingFrameBuffers.Clear;
-    RecordingFrameBuffers.Free;
-    RecordingFrameBuffers := nil;
-  end;
-  if UserSettingsConfig.CountParamsByPath('FilmBufSize') > 0 then
-  begin
-    BufferSize := ExtractDigitsToIntW(UserSettingsConfig.GetParamByPathOrMarker('FilmBufSize'));
-    if BufferSize > 0 then
-    begin
-      RecordingFrameBuffers := TList.Create;
-      Count := ((BufferSize shl 10) shl 10) div (GameScreenWidth * GameScreenHeight * 2) + 1;
-      LogGameMessage(gllInfo, 'config', 'FilmFrame=' + IntToStr(Count));
-      for Index := 0 to Count - 1 do
-      begin
-        Frame := AllocEC(GameScreenWidth * GameScreenHeight * 2);
-        RecordingFrameBuffers.Add(Frame);
-      end;
-    end;
-  end;
-  if UserSettingsConfig.CountParamsByPath('FilmFPS') > 0 then
-    RecordingFrameInterval := 1000 div ExtractDigitsToIntW(UserSettingsConfig.GetParamByPathOrMarker('FilmFPS'));
   Block := MainDataConfig.GetBlockByPath('Graph.Cursor');
   for Index := 0 to Block.GetBlockCount - 1 do
   begin
@@ -4450,7 +3080,7 @@ begin
     UserSettingsConfig.Free;
     UserSettingsConfig := nil;
   end;
-  FreeScreenRenderBuffers;
+  FreeRenderBuffers;
   WideCaseTable := nil;
 end;
 
@@ -4467,37 +3097,42 @@ end;
 
 procedure EnumerateAndSelectDisplayModes;
 var
-  Index, ModeCount: Integer;
-  Resolution, ModeKey: WideString;
+  Index, Count: Integer;
+  Resolution: WideString;
   AvailableResolutions: UnicodeString;
-  SmallestArea: Integer;
-  Modes: TBlockParEC;
-  Mode: TDisplayModeGR;
+  Mode: TGameDisplayMode;
   DesktopSize: TPoint;
   HasDesktopSize, DesktopModeListed: Boolean;
 
-  procedure AddGameMode(const Choice: TDisplayModeGR);
+  // Auto remains a distinct choice even if the current layout matches a preset.
+  function SelectMode(var Modes: TGameDisplayModes; Width, Height: Integer; Automatic: Boolean): Integer;
+  var
+    I: Integer;
   begin
-    GameDisplayModes[GameDisplayModeCount] := Choice;
-    if (Choice.Width = DesktopDisplayMode.Width) and (Choice.Height = DesktopDisplayMode.Height) then
-      DesktopModeListed := True;
-    if (SmallestArea < 0) or (Integer(Choice.Width * Choice.Height) < SmallestArea) then
-    begin
-      SmallestArea := Choice.Width * Choice.Height;
-      SmallestGameDisplayMode := GameDisplayModeCount;
-    end;
-    if (Choice.Width = Cardinal(GameScreenWidth)) and (Choice.Height = Cardinal(GameScreenHeight)) then
-      SelectedGameDisplayMode := GameDisplayModeCount;
-    if GameDisplayModeCount > 0 then
-      AvailableResolutions := AvailableResolutions + ', ';
-    AvailableResolutions := AvailableResolutions + SysUtils.IntToStr(Int64(Choice.Width)) + 'x' + SysUtils.IntToStr(Int64(Choice.Height));
-    Inc(GameDisplayModeCount);
+    Result := Length(Modes);
+    SetLength(Modes, Result + 1);
+    Modes[Result].RefreshRate := DesktopDisplayMode.RefreshRate;
+    if Automatic then
+      Exit;
+    for I := 0 to Result - 1 do
+      if (Modes[I].Width = Cardinal(Width)) and (Modes[I].Height = Cardinal(Height)) then
+        Exit(I);
+    // Keep an explicitly configured size that SDL did not enumerate.
+    Inc(Result);
+    SetLength(Modes, Result + 1);
+    Modes[Result].Width := Width;
+    Modes[Result].Height := Height;
   end;
 
 begin
   // Refresh after display changes or a runtime restart; the previous mode list
   // does not imply that the desktop or browser viewport still has the same size.
-  Direct3D.GetAdapterDisplayMode(D3DADAPTER_DEFAULT, DesktopDisplayMode);
+  if not GetGameDesktopMode(DesktopDisplayMode) then
+  begin
+    DesktopDisplayMode.Width := 1024;
+    DesktopDisplayMode.Height := 768;
+    DesktopDisplayMode.RefreshRate := 0;
+  end;
   // SDL display modes include exclusive fullscreen sizes. This port presents
   // into a window or the current desktop, so its canvas must use that desktop's
   // coordinate space. Retina backing pixels do not enlarge the game layout.
@@ -4507,13 +3142,6 @@ begin
     DesktopDisplayMode.Width := DesktopSize.X;
     DesktopDisplayMode.Height := DesktopSize.Y;
   end;
-  FillChar(Mode, SizeOf(Mode), 0);
-  GameDisplayModeCount := 0;
-  SelectedGameDisplayMode := -1;
-  SmallestGameDisplayMode := -1;
-  SmallestArea := -1;
-  RobotDisplayModeCount := 0;
-  SelectedRobotDisplayMode := -1;
   Resolution := '';
   if UserSettingsConfig.CountParams('VideoMode') > 0 then
     Resolution := TrimWideString(UserSettingsConfig.GetParamByPathOrMarker('VideoMode'));
@@ -4544,129 +3172,61 @@ begin
     RobotSettings.ScreenWidth := 0;
     RobotSettings.ScreenHeight := 0;
   end;
-  UseDesktopDisplayMode := False;
-  if (Cardinal(GameScreenWidth) < 1024) or (Cardinal(GameScreenHeight) < 720) then
+  UseDesktopDisplayMode := (GameScreenWidth < 1024) or (GameScreenHeight < 720);
+  if UseDesktopDisplayMode then
   begin
     GameScreenWidth := DesktopDisplayMode.Width;
     GameScreenHeight := DesktopDisplayMode.Height;
-    UseDesktopDisplayMode := True;
-  end;
-  if HasDesktopSize then
+  end
+  else if HasDesktopSize then
   begin
     GameScreenWidth := Min(GameScreenWidth, Integer(DesktopDisplayMode.Width));
     GameScreenHeight := Min(GameScreenHeight, Integer(DesktopDisplayMode.Height));
   end;
-  UseAutomaticRobotDisplayMode := False;
-  if (RobotSettings.ScreenWidth < 1024) or (RobotSettings.ScreenHeight < 720) then
-    UseAutomaticRobotDisplayMode := True;
-  ModeCount := Direct3D.GetAdapterModeCount(D3DADAPTER_DEFAULT, DesktopDisplayMode.Format);
-  if (DesktopDisplayMode.Format <> D3DFMT_X8R8G8B8) and (DesktopDisplayMode.Format <> D3DFMT_A8R8G8B8) then
-    DesktopDisplayMode.Format := D3DFMT_X8R8G8B8;
-  Modes := TBlockParEC.Create;
-  for Index := 0 to ModeCount - 1 do
-  begin
-    Direct3D.EnumAdapterModes(D3DADAPTER_DEFAULT, DesktopDisplayMode.Format, Index, Mode);
-    if Mode.Height >= 720 then
-    begin
-      ModeKey := SysUtils.IntToHex(Int64(Mode.Width), 6) + SysUtils.IntToHex(Int64(Mode.Height), 6);
-      if (Modes.CountParams(ModeKey) <= 0)
-          or (SysUtils.StrToInt(AnsiString(ExtractDelimitedPartW(Modes.GetParam(ModeKey), 0, ','))) < Integer(Mode.RefreshRate)) then
-        Modes.SetOrAddParam(ModeKey, WideString(SysUtils.IntToStr(Int64(Mode.RefreshRate)) + ',' + SysUtils.IntToStr(Index)));
-    end;
-  end;
-  RobotDisplayModeCount := Modes.GetParamCount;
-  SetLength(GameDisplayModes, Modes.GetParamCount + 3);
-  SetLength(RobotDisplayModes, RobotDisplayModeCount + 2);
+  LogGameMessage(gllInfo, 'renderer', Format('Desktop Resolution=%dx%d', [DesktopDisplayMode.Width, DesktopDisplayMode.Height]));
+  RobotDisplayModes := GetGameDisplayModes;
+  SetLength(GameDisplayModes, Length(RobotDisplayModes) + 1);
+  Count := 0;
   DesktopModeListed := False;
-  LogGameMessage(
-      gllInfo,
-      'renderer',
-      'Desktop Resolution=' + SysUtils.IntToStr(Int64(DesktopDisplayMode.Width)) + 'x' + SysUtils.IntToStr(Int64(DesktopDisplayMode.Height))
-  );
-  AvailableResolutions := '';
-  for Index := 0 to Modes.GetParamCount - 1 do
+  for Mode in RobotDisplayModes do
   begin
-    ModeKey := Modes.GetParamValue(Index);
-    Direct3D.EnumAdapterModes(
-        D3DADAPTER_DEFAULT,
-        DesktopDisplayMode.Format,
-        SysUtils.StrToInt(AnsiString(ExtractDelimitedPartW(ModeKey, 1, ','))),
-        Mode
-    );
-    RobotDisplayModes[Index] := Mode;
-    if (Cardinal(RobotSettings.ScreenWidth) = Mode.Width) and (Cardinal(RobotSettings.ScreenHeight) = Mode.Height) then
-      SelectedRobotDisplayMode := Index;
     if HasDesktopSize and ((Mode.Width < 1024) or (Mode.Width > DesktopDisplayMode.Width) or (Mode.Height > DesktopDisplayMode.Height)) then
       Continue;
-    AddGameMode(Mode);
+    if (Mode.Width = DesktopDisplayMode.Width) and (Mode.Height = DesktopDisplayMode.Height) then
+      DesktopModeListed := True;
+    GameDisplayModes[Count] := Mode;
+    Inc(Count);
   end;
   // The usable client area need not be an exclusive display mode.
   if HasDesktopSize and not DesktopModeListed then
-    AddGameMode(DesktopDisplayMode);
-  Modes.Free;
-  if AvailableResolutions <> '' then
-    LogGameMessage(gllInfo, 'renderer', 'Available resolutions: ' + AvailableResolutions);
-  if GameDisplayModeCount = 0 then
   begin
+    GameDisplayModes[Count] := DesktopDisplayMode;
+    Inc(Count);
+  end;
+  SetLength(GameDisplayModes, Count);
+  AvailableResolutions := '';
+  for Index := 0 to Count - 1 do
+  begin
+    if Index > 0 then
+      AvailableResolutions := AvailableResolutions + ', ';
+    Mode := GameDisplayModes[Index];
+    AvailableResolutions := AvailableResolutions + Format('%dx%d', [Mode.Width, Mode.Height]);
+  end;
+  if Count > 0 then
+    LogGameMessage(gllInfo, 'renderer', 'Available resolutions: ' + AvailableResolutions)
+  else
     LogGameMessage(gllWarning, 'renderer', 'No supported resolutions found');
-    if (Cardinal(GameScreenWidth) < 1024) or (Cardinal(GameScreenHeight) < 720) then
-    begin
-      AlternateViewportEnabled := True;
-      ViewportOffset := Classes.Point(0, 0);
-      PresentationWidth := GameScreenWidth;
-      PresentationHeight := GameScreenHeight;
-      RobotSettings.ScreenWidth := GameScreenWidth;
-      RobotSettings.ScreenHeight := GameScreenHeight;
-      if ScaleViewportToWindow then
-      begin
-        if Cardinal(GameScreenWidth) > Cardinal(GameScreenHeight) then
-        begin
-          GameScreenHeight := 720;
-          GameScreenWidth := Cardinal(GameScreenHeight * PresentationWidth) div Cardinal(PresentationHeight);
-        end
-        else
-        begin
-          GameScreenWidth := 1024;
-          GameScreenHeight := Cardinal(GameScreenWidth * PresentationHeight) div Cardinal(PresentationWidth);
-        end;
-      end
-      else
-      begin
-        GameScreenWidth := Math.Max(1024, Int64(Cardinal(GameScreenWidth)));
-        GameScreenHeight := Math.Max(720, Int64(Cardinal(GameScreenHeight)));
-      end;
-      HardwareRenderingEnabled := False;
-    end;
-  end;
-  GameDisplayModes[GameDisplayModeCount].Width := 0;
-  GameDisplayModes[GameDisplayModeCount].Height := 0;
-  GameDisplayModes[GameDisplayModeCount].RefreshRate := DesktopDisplayMode.RefreshRate;
-  RobotDisplayModes[RobotDisplayModeCount].Width := 0;
-  RobotDisplayModes[RobotDisplayModeCount].Height := 0;
-  if UseDesktopDisplayMode then
-    SelectedGameDisplayMode := GameDisplayModeCount;
-  if UseAutomaticRobotDisplayMode then
-    SelectedRobotDisplayMode := RobotDisplayModeCount;
-  Inc(GameDisplayModeCount);
-  Inc(RobotDisplayModeCount);
-  if SelectedGameDisplayMode = -1 then
-  begin
-    SelectedGameDisplayMode := GameDisplayModeCount;
-    GameDisplayModes[SelectedGameDisplayMode].Width := GameScreenWidth;
-    GameDisplayModes[SelectedGameDisplayMode].Height := GameScreenHeight;
-    Inc(GameDisplayModeCount);
-  end;
-  if SelectedRobotDisplayMode = -1 then
-  begin
-    SelectedRobotDisplayMode := RobotDisplayModeCount;
-    RobotDisplayModes[SelectedRobotDisplayMode].Width := RobotSettings.ScreenWidth;
-    RobotDisplayModes[SelectedRobotDisplayMode].Height := RobotSettings.ScreenHeight;
-    Inc(RobotDisplayModeCount);
-  end;
+  SelectedGameDisplayMode := SelectMode(GameDisplayModes, GameScreenWidth, GameScreenHeight, UseDesktopDisplayMode);
+  SelectedRobotDisplayMode :=
+      SelectMode(
+          RobotDisplayModes,
+          RobotSettings.ScreenWidth,
+          RobotSettings.ScreenHeight,
+          (RobotSettings.ScreenWidth < 1024) or (RobotSettings.ScreenHeight < 720)
+      );
   ExtraScreenWidth := GameScreenWidth - 1024;
   ExtraScreenHeight := GameScreenHeight - 768;
   GameScreenRect := Classes.Rect(0, 0, GameScreenWidth, GameScreenHeight);
-  PresentationRect := Classes.Rect(0, 0, PresentationWidth, PresentationHeight);
   NormalGameLayoutSize := Classes.Point(GameScreenWidth, GameScreenHeight);
   MobileHudLayoutSize := MobileHudSizeForLayout(NormalGameLayoutSize);
 end;
@@ -4681,94 +3241,38 @@ end;
 function GetMobileHudLayoutSize: TPoint;
 begin
   Result := MobileHudLayoutSize;
-  if not HardwareRenderingEnabled or (Result.X <= 0) or (Result.Y <= 0) then
+  if (Result.X <= 0) or (Result.Y <= 0) then
     Result := GetNormalGameLayoutSize;
 end;
 
-procedure ConfigureDefaultRenderState;
+procedure ConfigureGameRenderer;
 begin
-  Direct3DDevice.SetRenderState(D3DRS_ALPHABLENDENABLE, 1);
-  Direct3DDevice.SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
-  Direct3DDevice.SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
-  Direct3DDevice.SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
-  Direct3DDevice.SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
-  Direct3DDevice.SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
-  Direct3DDevice.SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
-  Direct3DDevice.SetRenderState(D3DRS_SCISSORTESTENABLE, 1);
-  Direct3DDevice.SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
-end;
-
-procedure PreparePresentationParameters;
-begin
-  PreviousPresentParameters := Direct3DPresentParameters;
-  with Direct3DPresentParameters do
+  PresentationFrameRate := 0;
+  if not WindowedModeRequested and not UseDesktopDisplayMode then
   begin
-    System.FillChar(Pointer(@Direct3DPresentParameters)^, SizeOf(Direct3DPresentParameters), 0);
-    Windowed := WindowedModeRequested;
-    DeviceWindow := MainWindowHandle;
-    if DisableTripleBuffer then
-      BackBufferCount := 1
+    if RequestedRefreshRate > 0 then
+      PresentationFrameRate := RequestedRefreshRate
     else
-      BackBufferCount := 2;
-    BackBufferFormat := DesktopDisplayMode.Format;
-    PresentationInterval := D3DPRESENT_INTERVAL_IMMEDIATE;
-    if Windowed then
-    begin
-      if VSyncEnabled then
-        PresentationInterval := D3DPRESENT_INTERVAL_DEFAULT;
-      SwapEffect := D3DSWAPEFFECT_DISCARD;
-      if AlternateViewportEnabled then
-      begin
-        BackBufferWidth := PresentationWidth;
-        BackBufferHeight := PresentationHeight;
-      end
-      else
-      begin
-        BackBufferWidth := GameScreenWidth;
-        BackBufferHeight := GameScreenHeight;
-      end;
-    end
-    else
-    begin
-      if VSyncEnabled then
-        PresentationInterval := D3DPRESENT_INTERVAL_ONE;
-      SwapEffect := D3DSWAPEFFECT_FLIP;
-      if UseDesktopDisplayMode then
-      begin
-        BackBufferWidth := DesktopDisplayMode.Width;
-        BackBufferHeight := DesktopDisplayMode.Height;
-        FullScreenRefreshRateInHz := DesktopDisplayMode.RefreshRate;
-      end
-      else
-      begin
-        BackBufferWidth := GameDisplayModes[SelectedGameDisplayMode].Width;
-        BackBufferHeight := GameDisplayModes[SelectedGameDisplayMode].Height;
-        if RequestedRefreshRate > 0 then
-          FullScreenRefreshRateInHz := RequestedRefreshRate
-        else
-          FullScreenRefreshRateInHz := GameDisplayModes[SelectedGameDisplayMode].RefreshRate;
-      end;
-    end;
-    PresentationFrameRate := FullScreenRefreshRateInHz;
-    if PresentationFrameRate = 0 then
-      PresentationFrameRate := DesktopDisplayMode.RefreshRate;
-    if PresentationFrameRate = 0 then
-      PresentationFrameRate := 50;
+      PresentationFrameRate := GameDisplayModes[SelectedGameDisplayMode].RefreshRate;
   end;
+  if PresentationFrameRate = 0 then
+    PresentationFrameRate := DesktopDisplayMode.RefreshRate;
+  if PresentationFrameRate = 0 then
+    PresentationFrameRate := 50;
+  if GameRenderer = nil then
+    GameRenderer := TGameRenderer.Create(GameScreenWidth, GameScreenHeight)
+  else
+    GameRenderer.Reset(GameScreenWidth, GameScreenHeight);
+  MaxTextureSize := GetGameTextureLimits;
 end;
 
-procedure GR_DXInit;
+procedure InitializeGameRenderer;
 var
-  Code: Integer;
-  Surface: IDirect3DSurface9;
-  Index, MiniMapSize: Integer;
+  Index, MiniMapSize, CacheMiB: Integer;
   Angle: Single;
-  DeviceFlags: Cardinal;
-  Identifier: TD3DAdapterIdentifier9;
-  Caps: TD3DCaps9;
   DesktopSize: TPoint;
 begin
-  FreeScreenRenderBuffers;
+  FreeRenderBuffers;
   WindowedModeRequested := False;
   if UserSettingsConfig.CountParams('Window') > 0 then
     WindowedModeRequested := ParseEnabledNameGI(TrimWideString(UserSettingsConfig.GetParamByPathOrMarker('Window')));
@@ -4777,38 +3281,12 @@ begin
   VSyncEnabled := False;
   if UserSettingsConfig.CountParams('VSync') > 0 then
     VSyncEnabled := ParseEnabledNameGI(TrimWideString(UserSettingsConfig.GetParamByPathOrMarker('VSync')));
-  HardwareRenderingRequested := False;
-  if UserSettingsConfig.CountParams('HardwareRender') > 0 then
-    HardwareRenderingRequested := ParseEnabledNameGI(TrimWideString(UserSettingsConfig.GetParamByPathOrMarker('HardwareRender')));
-  HardwareRenderingEnabled :=
-      HardwareRenderingRequested
-          and (not RunningUnderWine
-              or ((UserSettingsConfig.CountParams('AllowHardwareRenderUnderWine') <> 0)
-                  and ParseEnabledNameGI(TrimWideString(UserSettingsConfig.GetParamByPathOrMarker('AllowHardwareRenderUnderWine')))));
-  ScaleViewportToWindow := True;
-  if not GameWindowUsesNativeRaster and (UserSettingsConfig.CountParams('RenderModeScale') > 0) then
-    ScaleViewportToWindow := ParseEnabledNameGI(TrimWideString(UserSettingsConfig.GetParamByPathOrMarker('RenderModeScale')));
-  // Android and mobile UI present the complete logical framebuffer. Old
-  // desktop settings must not select a movable, cropped viewport here.
-  if GameWindowUsesNativeRaster then
-    AlternateViewportEnabled := False;
   TextureManagerDisabled := False;
   if UserSettingsConfig.CountParams('DisableTextureManager') > 0 then
     TextureManagerDisabled := ParseEnabledNameGI(TrimWideString(UserSettingsConfig.GetParamByPathOrMarker('DisableTextureManager')));
   PresentWithoutLimit := False;
   if UserSettingsConfig.CountParams('DisableFrameLimit') > 0 then
     PresentWithoutLimit := ParseEnabledNameGI(TrimWideString(UserSettingsConfig.GetParamByPathOrMarker('DisableFrameLimit')));
-  DisableHardwareVertexProcessing := False;
-  if UserSettingsConfig.CountParams('DisableHWVertexProcessing') > 0 then
-    DisableHardwareVertexProcessing :=
-        ParseEnabledNameGI(TrimWideString(UserSettingsConfig.GetParamByPathOrMarker('DisableHWVertexProcessing')));
-  DisableMultithreadFlag := False;
-  if UserSettingsConfig.CountParams('DisableMultithreadFlag') > 0 then
-    DisableMultithreadFlag := ParseEnabledNameGI(TrimWideString(UserSettingsConfig.GetParamByPathOrMarker('DisableMultithreadFlag')));
-  DisableTripleBuffer := False;
-  if UserSettingsConfig.CountParams('DisableTripleBuffer') > 0 then
-    DisableTripleBuffer := ParseEnabledNameGI(TrimWideString(UserSettingsConfig.GetParamByPathOrMarker('DisableTripleBuffer')));
-  ScreenRenderBuffer := TGraphBufGR.Create(True);
   RenderScratchBuffer := TGraphBufGR.Create(True);
   AuxRenderBuffer := TGraphBufGR.Create(True);
   // $133F and $FCFF selects nearest rounding, single x87 precision and masked exceptions.
@@ -4818,155 +3296,26 @@ begin
   SetRoundMode(rmNearest);
   SetPrecisionMode(pmSingle);
   try
-    if Direct3D = nil then
-    begin
-      Direct3D := CreateGameGraphics;
-      if Direct3D = nil then
-        raise EDirectXRender.Create('Cannot create SDL graphics interface');
-    end;
-    SupportedMultiSamples := nil;
-    SupportedMultiSampleCount := 0;
-    for Index := 0 to 16 do
-      if Direct3D.CheckDeviceMultiSampleType(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, D3DFMT_A8R8G8B8, False, Index, nil) = 0 then
-      begin
-        SetLength(SupportedMultiSamples, SupportedMultiSampleCount + 1);
-        SupportedMultiSamples[SupportedMultiSampleCount] := Index;
-        Inc(SupportedMultiSampleCount);
-      end;
-    if Direct3D.GetDeviceCaps(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, Caps) = 0 then
-      MaximumAnisotropy := Caps.MaxAnisotropy;
-    MaxTextureSize.X := Caps.MaxTextureWidth;
-    MaxTextureSize.Y := Caps.MaxTextureHeight;
     EnumerateAndSelectDisplayModes;
-    PreparePresentationParameters;
     ApplyMainWindowGeometry;
-    // The final monitor and window borders are known only after placement.
-    // Resolve the canvas before allocating render buffers and controls.
+    // Resolve the actual monitor and window borders before allocating buffers.
     if GetGameDesktopLayoutSize(WindowedModeRequested, DesktopSize.X, DesktopSize.Y)
         and ((DesktopDisplayMode.Width <> Cardinal(DesktopSize.X)) or (DesktopDisplayMode.Height <> Cardinal(DesktopSize.Y))) then
     begin
       EnumerateAndSelectDisplayModes;
-      PreparePresentationParameters;
       ApplyMainWindowGeometry;
     end;
-    if Direct3DDevice = nil then
-    begin
-      DeviceFlags := 0;
-      if not DisableMultithreadFlag then
-        DeviceFlags := D3DCREATE_MULTITHREADED;
-      if not DisableHardwareVertexProcessing then
-        Code :=
-            Direct3D.CreateDevice(
-                D3DADAPTER_DEFAULT,
-                D3DDEVTYPE_HAL,
-                MainWindowHandle,
-                DeviceFlags or D3DCREATE_HARDWARE_VERTEXPROCESSING,
-                Direct3DPresentParameters,
-                Direct3DDevice
-            )
-      else
-        Code := -1;
-      if Code <> 0 then
-        Code :=
-            Direct3D.CreateDevice(
-                D3DADAPTER_DEFAULT,
-                D3DDEVTYPE_HAL,
-                MainWindowHandle,
-                DeviceFlags or D3DCREATE_SOFTWARE_VERTEXPROCESSING,
-                Direct3DPresentParameters,
-                Direct3DDevice
-            );
-      if (Code <> 0) or (Direct3DDevice = nil) then
-      begin
-        LogGameMessage(gllWarning, 'renderer', 'Renderer creation failed; retrying at the smallest supported resolution');
-        SelectedGameDisplayMode := SmallestGameDisplayMode;
-        GameScreenWidth := GameDisplayModes[SelectedGameDisplayMode].Width;
-        GameScreenHeight := GameDisplayModes[SelectedGameDisplayMode].Height;
-        NormalGameLayoutSize := Classes.Point(GameScreenWidth, GameScreenHeight);
-        MobileHudLayoutSize := NormalGameLayoutSize;
-        PresentationWidth := GameScreenWidth;
-        PresentationHeight := GameScreenHeight;
-        ExtraScreenWidth := GameScreenWidth - 1024;
-        ExtraScreenHeight := GameScreenHeight - 768;
-        GameScreenRect := Classes.Rect(0, 0, GameScreenWidth, GameScreenHeight);
-        PresentationRect := Classes.Rect(0, 0, PresentationWidth, PresentationHeight);
-        WindowedModeRequested := True;
-        AlternateViewportEnabled := False;
-        PreparePresentationParameters;
-        ApplyMainWindowGeometry;
-        Code :=
-            Direct3D.CreateDevice(
-                D3DADAPTER_DEFAULT,
-                D3DDEVTYPE_HAL,
-                MainWindowHandle,
-                DeviceFlags or D3DCREATE_SOFTWARE_VERTEXPROCESSING,
-                Direct3DPresentParameters,
-                Direct3DDevice
-            );
-        if (Code <> 0) or (Direct3DDevice = nil) then
-        begin
-          LogPresentationParameters;
-          raise EDirectXRender.CreateCode('Create SDL presentation device', Code);
-        end;
-      end;
-      Direct3DDevice.GetRenderTarget(0, Surface);
-      Direct3DDevice.ColorFill(Surface, nil, 0);
-      Direct3DDevice.GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, Surface);
-      Direct3DDevice.ColorFill(Surface, nil, 0);
-      Direct3DDevice.GetBackBuffer(0, 1, D3DBACKBUFFER_TYPE_MONO, Surface);
-      Direct3DDevice.ColorFill(Surface, nil, 0);
-    end
-    else
-    begin
-      Code := Direct3DDevice.Reset(Direct3DPresentParameters);
-      if Code <> 0 then
-      begin
-        LogPresentationParameters;
-        raise EDirectXRender.CreateCode('Reset SDL presentation device', Code);
-      end;
-      LogGameMessage(gllInfo, 'renderer', 'Renderer reset');
-    end;
-    // Capture the actual surface after window creation, before any controls
-    // are built. Later docking/resizes change presentation, not this layout.
+    ConfigureGameRenderer;
     CommitGameUiLayout;
-    // SDL drivers can report their real limits only after a renderer exists.
-    // Resource tiling must use those limits rather than pre-creation estimates.
-    if Direct3D.GetDeviceCaps(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, Caps) = 0 then
-    begin
-      MaxTextureSize.X := Caps.MaxTextureWidth;
-      MaxTextureSize.Y := Caps.MaxTextureHeight;
-    end;
-    AvailableTextureBytes := Direct3DDevice.GetAvailableTextureMem;
-    ReservedTextureBytes := ExtractDigitsToIntW(UserSettingsConfig.GetParamByPathOrMarker('VideoMemSizeLimit'));
-    if Integer(ReservedTextureBytes) > 0 then
-    begin
-      LogGameMessage(gllInfo, 'renderer', 'Texture cache limit=' + IntToStr(ReservedTextureBytes) + ' MiB');
-      ReservedTextureBytes := AvailableTextureBytes - ((ReservedTextureBytes shl 10) shl 10);
-    end
-    else
-      LogGameMessage(gllInfo, 'renderer', 'Texture cache limit=' + IntToStr(AvailableTextureBytes shr 20) + ' MiB');
-    for Index := Low(DrawVertices) to High(DrawVertices) do
-    begin
-      DrawVertices[Index].Z := 1;
-      DrawVertices[Index].RHW := 1;
-    end;
-    Direct3DDevice.SetVertexShader(nil);
-    Direct3DDevice.SetFVF(D3DFVF_XYZRHW or D3DFVF_DIFFUSE or D3DFVF_TEX1);
-    ConfigureDefaultRenderState;
   except
-    on E: EDirectXRender do
-    begin
-      AddGameExceptionContext(E, 'Initialize SDL presentation');
-      ThreeDimensionalModeEnabled := False;
-      try
-        Direct3DDevice := nil;
-        Direct3D := nil;
-      except
-        LogCurrentGameException('renderer', 'Releasing failed SDL presentation interfaces');
-      end;
-      raise;
-    end;
+    AddCurrentGameExceptionContext('Initializing game renderer');
+    raise;
   end;
+  CacheMiB := ExtractDigitsToIntW(UserSettingsConfig.GetParamByPathOrMarker('VideoMemSizeLimit'));
+  if CacheMiB <= 0 then
+    CacheMiB := 512;
+  TextureCacheLimit := Min(CacheMiB, 4095) shl 20;
+  LogGameMessage(gllInfo, 'renderer', 'Texture cache limit=' + IntToStr(TextureCacheLimit shr 20) + ' MiB');
   CurrentPixelFormat := TPixelFormatGR.Create;
   CurrentPixelFormat.RedMask := $F800;
   CurrentPixelFormat.GreenMask := $7E0;
@@ -4975,9 +3324,6 @@ begin
   CurrentPixelFormat.BytesPerPixel := 2;
   CurrentPixelFormat.RebuildChannelMetrics;
   BlendPixel16 := @OKGR_PixelAlpha_16;
-  TriangleRasterizer16 := @OKGF_Triangle_16;
-  LineRasterizer16 := @OKGF_LineIp_16;
-  ScreenRenderBuffer.AllocateNativePitch(GameScreenWidth, GameScreenHeight, 2 * GameScreenWidth);
   if GameDataConfig.CountParams('MiniMapBufSize') > 0 then
     MiniMapSize := ExtractDigitsToIntW(GameDataConfig.GetParam('MiniMapBufSize'))
   else
@@ -4993,62 +3339,16 @@ begin
   end;
   for Index := Low(LineAlphaTable) to High(LineAlphaTable) do
     LineAlphaTable[Index] := Trunc(Cos(Index / 180 * 3.14159265354) * 127 + 128);
-  PendingPointCapacity := 1024;
-  SetLength(PendingPoints, PendingPointCapacity);
 end;
 
-procedure GR_DXReset;
-var
-  ErrorCode: Integer;
+procedure ResetGameRenderer;
 begin
-  PreparePresentationParameters;
-  if not Direct3DPresentParameters.Windowed then
-    ApplyMainWindowGeometry;
-  if Direct3DDevice = nil then
-  begin
-    ErrorCode :=
-        Direct3D.CreateDevice(
-            D3DADAPTER_DEFAULT,
-            D3DDEVTYPE_HAL,
-            MainWindowHandle,
-            D3DCREATE_MULTITHREADED or D3DCREATE_HARDWARE_VERTEXPROCESSING,
-            Direct3DPresentParameters,
-            Direct3DDevice
-        );
-    if ErrorCode <> 0 then
-      ErrorCode :=
-          Direct3D.CreateDevice(
-              D3DADAPTER_DEFAULT,
-              D3DDEVTYPE_HAL,
-              MainWindowHandle,
-              D3DCREATE_MULTITHREADED or D3DCREATE_SOFTWARE_VERTEXPROCESSING,
-              Direct3DPresentParameters,
-              Direct3DDevice
-          );
-    if (ErrorCode <> 0) or (Direct3DDevice = nil) then
-    begin
-      LogPresentationParameters;
-      raise EDirectXRender.CreateCode('GR_DXReset()::GR_Direct3D.CreateDevice(...)', ErrorCode);
-    end;
-  end
-  else
-  begin
-    ErrorCode := Direct3DDevice.Reset(Direct3DPresentParameters);
-    if ErrorCode <> 0 then
-    begin
-      LogPresentationParameters;
-      raise EDirectXRender.CreateCode('GR_DXReset()::GR_D3DDevice.Reset(...)', ErrorCode);
-    end;
-  end;
-  Direct3DDevice.SetVertexShader(nil);
-  Direct3DDevice.SetFVF(D3DFVF_XYZRHW or D3DFVF_DIFFUSE or D3DFVF_TEX1);
-  ConfigureDefaultRenderState;
-  if Direct3DPresentParameters.Windowed then
-    ApplyMainWindowGeometry;
+  ApplyMainWindowGeometry;
+  ConfigureGameRenderer;
   ShowAndFocusMainWindow;
 end;
 
-procedure FreeScreenRenderBuffers;
+procedure FreeRenderBuffers;
 begin
   if RenderScratchBuffer <> nil then
   begin
@@ -5060,76 +3360,12 @@ begin
     AuxRenderBuffer.Free;
     AuxRenderBuffer := nil;
   end;
-  if ScreenRenderBuffer <> nil then
-  begin
-    ScreenRenderBuffer.Free;
-    ScreenRenderBuffer := nil;
-  end;
-  PresentationDepth := 0;
 end;
 
 procedure ApplyGammaRamp(Brightness, Contrast: Single);
-var
-  Index, Value: Integer;
-  LowInput, LowOutput, HighInput, HighOutput: Single;
-  LowIndex, HighIndex: Integer;
-  Level, Step: Single;
-  Ramp: TD3DGammaRamp;
 begin
-  if Direct3DDevice = nil then
-    Exit;
-  if Brightness >= 0 then
-  begin
-    LowInput := 0;
-    LowOutput := Brightness * 0.5;
-    HighInput := 1 - Brightness * 0.5;
-    HighOutput := 1;
-  end
-  else
-  begin
-    LowInput := -Brightness * 0.5;
-    LowOutput := 0;
-    HighInput := 1;
-    HighOutput := 1 - -Brightness * 0.5;
-  end;
-  Step := (HighOutput - LowOutput) / (HighInput - LowInput);
-  Level := (0.5 - LowInput) * Step + LowOutput;
-  LowInput := LowInput + 0.4 * Contrast * Level;
-  HighInput := HighInput - (1 - Level) * (0.4 * Contrast);
-  LowIndex := Round(LowInput * 255);
-  HighIndex := Round(HighInput * 255);
-  Value := Round(Max(0, LowOutput) * 65535);
-  for Index := 0 to LowIndex - 1 do
-  begin
-    Ramp.Red[Index] := Value;
-    Ramp.Green[Index] := Value;
-    Ramp.Blue[Index] := Value;
-  end;
-  Level := LowOutput;
-  Step := (HighOutput - LowOutput) / (HighIndex - LowIndex);
-  for Index := LowIndex to HighIndex - 1 do
-  begin
-    if (Index >= 0) and (Index <= 255) then
-    begin
-      Value := Round(Max(0, Level) * 65535);
-      if Value < 0 then
-        Value := 0
-      else if Value > 65535 then
-        Value := 65535;
-      Ramp.Red[Index] := Value;
-      Ramp.Green[Index] := Value;
-      Ramp.Blue[Index] := Value;
-    end;
-    Level := Level + Step;
-  end;
-  Value := Round(Min(1.0, HighOutput) * 65535);
-  for Index := HighIndex to 255 do
-  begin
-    Ramp.Red[Index] := Value;
-    Ramp.Green[Index] := Value;
-    Ramp.Blue[Index] := Value;
-  end;
-  Direct3DDevice.SetGammaRamp(0, 0, Ramp);
+  if GameRenderer <> nil then
+    GameRenderer.SetBrightnessContrast(Brightness, Contrast);
 end;
 
 function GR_WinMessage(Callback: TWindowMessageCallbackGR): Integer;
@@ -5219,7 +3455,7 @@ end;
 
 function ApplyPendingDisplayChange: Boolean;
 var
-  Mode: TDisplayModeGR;
+  Mode: TGameDisplayMode;
   Loop: TMessageLoopGI;
   HudSize, DesktopSize: TPoint;
   HasDesktopSize, DesktopLayoutTooLarge: Boolean;
@@ -5234,9 +3470,7 @@ begin
     PendingDisplayChange := False;
     Exit;
   end;
-  if Direct3D = nil then
-    Exit;
-  if Direct3D.GetAdapterDisplayMode(D3DADAPTER_DEFAULT, Mode) <> 0 then
+  if (GameRenderer = nil) or not GetGameDesktopMode(Mode) then
     Exit;
   if HasDesktopSize then
   begin
@@ -5326,8 +3560,8 @@ begin
   end
   else if Message = WM_GAME_RENDER_RESET then
   begin
-    if Direct3DDevice <> nil then
-      Direct3DDevice.TestCooperativeLevel;
+    if GameRenderer <> nil then
+      GameRenderer.PrepareTarget;
     FullFrameRedrawRequested := True;
     // Include modal loops and paused parents: their shared screen target was
     // lost too. Queue directly even when a continuous loop disables invalidation.
@@ -5337,24 +3571,17 @@ begin
   end
   else if Message = WM_ACTIVATEAPP then
   begin
+    if GameRenderer <> nil then
+      GameRenderer.PrepareTarget;
+    if not WindowedModeRequested then
+      SDL_SetWindowGrab(GameSDLWindow, Ord(WParam <> 0));
     if WParam <> 0 then
     begin
-      if Direct3DDevice <> nil then
-        if Direct3DDevice.TestCooperativeLevel = D3DERR_DEVICENOTRESET then
-          GR_DXReset;
-      if not Direct3DPresentParameters.Windowed then
-      begin
-        SDL_SetWindowGrab(GameSDLWindow, 1);
-      end;
       if Assigned(OnGameActivated) then
         OnGameActivated(nil);
     end
     else
     begin
-      if Direct3DDevice <> nil then
-        Direct3DDevice.TestCooperativeLevel;
-      if not Direct3DPresentParameters.Windowed then
-        SDL_SetWindowGrab(GameSDLWindow, 0);
       if Assigned(OnGameDeactivated) then
         OnGameDeactivated(nil);
     end;
@@ -5382,7 +3609,7 @@ begin
   end
   else if Message = WM_PAINT then
   begin
-    if Direct3DPresentParameters.Windowed then
+    if WindowedModeRequested and (GameRenderer <> nil) then
       PresentScreenBuffer;
   end
   else if Message = WM_MOUSEMOVE then
@@ -5438,109 +3665,51 @@ begin
   Result := 0;
 end;
 
-function BeginFramePresentation: Boolean;
+function BeginFramePresentation(Tick: Cardinal): Boolean;
 begin
-  Inc(PresentationDepth);
-  Result := True;
+  // SDL vsync and browser refresh callbacks already pace presentation.
+  Result := PresentWithoutLimit or VSyncEnabled or GameWindowUsesCanvas or (Tick - LastPresentationTick > 1000 div PresentationFrameRate);
+  if Result then
+    LastPresentationTick := Tick;
 end;
 
-procedure EndFramePresentation;
-var
-  Tick: Cardinal;
+procedure PresentFrameIfDue;
 begin
-  if PresentationDepth > 0 then
-  begin
-    Dec(PresentationDepth);
-    if PresentationDepth = 0 then
-    begin
-      // SDL vsync and browser refresh callbacks already pace presentation.
-      // The legacy millisecond gate would discard refreshes: at 120 Hz its
-      // strict comparison requires at least 9 ms instead of 8.33 ms.
-      if PresentWithoutLimit or VSyncEnabled or GameWindowUsesCanvas then
-        PresentScreenBuffer
-      else
-      begin
-        Tick := GameTickCount;
-        if 1000 div PresentationFrameRate < Tick - LastPresentationTick then
-        begin
-          LastPresentationTick := Tick;
-          PresentScreenBuffer;
-        end;
-      end;
-    end;
-  end;
+  if BeginFramePresentation(GameTickCount) then
+    PresentScreenBuffer;
 end;
 
 procedure PresentScreenBuffer;
 begin
-  if HardwareRenderingEnabled then
-  begin
-    Direct3DDevice.EndScene;
-    Direct3DDevice.Present(nil, nil, 0, nil);
-    Direct3DDevice.BeginScene;
-  end
-  else if OffscreenTexture = nil then
-  begin
-    Direct3DDevice.BeginScene;
-    if not AlternateViewportEnabled then
-      DrawTexture(ScreenRenderBuffer.GetTexture, 0, 0, 255, RgbWhite, nil, False, False)
-    else if ScaleViewportToWindow then
-      DrawTextureSized(ScreenRenderBuffer.GetTexture, 0, 0, PresentationWidth, PresentationHeight, 255, RgbWhite, nil, False, False)
-    else
-      DrawTexture(ScreenRenderBuffer.GetTexture, ViewportOffset.X, ViewportOffset.Y, 255, RgbWhite, nil, False, False);
-    Direct3DDevice.EndScene;
-    Direct3DDevice.Present(nil, nil, 0, nil);
-  end;
+  GameRenderer.Present;
+  GameRenderer.BeginFrame;
 end;
 
 procedure DrawOffscreenTexture;
 var
-  X, Y: Integer;
-  Width, Height, ViewWidth, ViewHeight: Cardinal;
-  Desc: TD3DSurfaceDesc;
+  X, Y, Width, Height: Integer;
 begin
-  if OffscreenTexture <> nil then
+  if OffscreenTexture = nil then
+    Exit;
+  if not OffscreenFrameUpdated and (GameTickCount - OffscreenLastPresentationTick < 100) then
+    Exit;
+  OffscreenLastPresentationTick := GameTickCount;
+  Width := GameScreenWidth;
+  Height := Round((OffscreenTexture.Height / OffscreenTexture.Width) * Width);
+  if ((Height > GameScreenHeight) and not OffscreenFillViewport) or ((Height < GameScreenHeight) and OffscreenFillViewport) then
   begin
-    if not OffscreenFrameUpdated then
-      if GameTickCount - OffscreenLastPresentationTick < 100 then
-        Exit;
-    OffscreenLastPresentationTick := GameTickCount;
-    OffscreenTexture.GetLevelDesc(0, Desc);
-    if AlternateViewportEnabled then
-    begin
-      ViewWidth := PresentationWidth;
-      ViewHeight := PresentationHeight;
-    end
-    else
-    begin
-      ViewWidth := GameScreenWidth;
-      ViewHeight := GameScreenHeight;
-    end;
-    Width := ViewWidth;
-    Height := Round((Desc.Height / Desc.Width) * ViewWidth);
-    if ((Height > ViewHeight) and not OffscreenFillViewport) or ((Height < ViewHeight) and (OffscreenFillViewport <> False)) then
-    begin
-      Width := Round((Desc.Width / Desc.Height) * ViewHeight);
-      Height := ViewHeight;
-    end;
-    X := Integer(ViewWidth - Width) div 2;
-    Y := Integer(ViewHeight - Height) div 2;
-    Direct3DDevice.Clear(0, nil, D3DCLEAR_TARGET, 0, 1, 0);
-    if HardwareRenderingEnabled then
-      DrawTextureSized(OffscreenTexture, X, Y, Width, Height, 255, RgbWhite, @GameScreenRect, False, False)
-    else
-    begin
-      Direct3DDevice.BeginScene;
-      DrawTextureSized(OffscreenTexture, X, Y, Width, Height, 255, RgbWhite, @GameScreenRect, False, False);
-      Direct3DDevice.EndScene;
-      Direct3DDevice.Present(nil, nil, 0, nil);
-    end;
+    Height := GameScreenHeight;
+    Width := Round((OffscreenTexture.Width / OffscreenTexture.Height) * Height);
   end;
+  X := (GameScreenWidth - Width) div 2;
+  Y := (GameScreenHeight - Height) div 2;
+  GameRenderer.Clear(0);
+  DrawTextureSized(OffscreenTexture, X, Y, Width, Height, 255, RgbWhite, @GameScreenRect, False);
 end;
 
-procedure CaptureScreenBackground(ApplyEffects: Boolean; UnusedOption: Byte);
+procedure CaptureScreenBackground(ApplyEffects: Boolean);
 begin
-  AuxRenderBuffer.LoadFromScreen(UnusedOption, True);
+  AuxRenderBuffer.LoadFromScreen(True);
   if ApplyEffects then
   begin
     if BackgroundShade then
@@ -5558,17 +3727,9 @@ procedure CaptureSavePreview;
 begin
   FreeSavePreviewBuffers;
   SavePreviewGraph := TGraphBufGR.Create(False);
-  SavePreviewGraph.LoadFromScreen(0);
-  if HardwareRenderingEnabled then
-  begin
-    SavePreviewGraph.RescaleWithAspect(300, 225, True, 1, 1, 5);
-    SavePreviewGraph.ConvertBgraToRgb24;
-  end
-  else
-  begin
-    SavePreviewGraph.Convert565ToRgb;
-    SavePreviewGraph.RescaleWithAspect(300, 225, True, 1, 1, 5);
-  end;
+  SavePreviewGraph.LoadFromScreen(False);
+  SavePreviewGraph.RescaleWithAspect(300, 225, True, 1, 1, 5);
+  SavePreviewGraph.ConvertBgraToRgb24;
   SecondarySavePreviewGraph := TGraphBufGR.Create(False);
   SecondarySavePreviewGraph.AllocateNativePitch(300, 225, 900);
 end;
@@ -5611,340 +3772,25 @@ begin
   end;
 end;
 
-procedure CaptureRecordingFrame;
-begin
-  if GameTickCount - LastRecordingFrameTick >= Cardinal(RecordingFrameInterval) then
-  begin
-    Ex_OKGR_Copy_XY_XY_WORD(
-        RecordingFrameBuffers[RecordingFrameCount],
-        GameScreenWidth * 2,
-        0,
-        0,
-        ScreenRenderBuffer.GetPixels,
-        ScreenRenderBuffer.PitchBytes,
-        0,
-        0,
-        GameScreenWidth,
-        GameScreenHeight
-    );
-    Inc(RecordingFrameCount);
-    if RecordingFrameCount >= RecordingFrameBuffers.Count then
-      FlushRecordingFrames;
-    LastRecordingFrameTick := GameTickCount;
-  end;
-end;
-
-procedure FlushRecordingFrames;
+procedure DrawBitmapTo565(
+    Dest: Pointer; Pitch, X, Y: Integer; Source: TGraphBufGR; const Clip: TRect; HalfAlpha: Boolean
+);
 var
-
-  FirstFrameNumber, Index: Integer;
-  Directory: AnsiString;
-  Frame: TGraphBufGR;
-  FileName: AnsiString;
-  FindData: TSearchRec;
+  Visible: TRect;
+  SX, SY, Width, Height: Integer;
 begin
-  if RecordingFrameCount >= 1 then
-  begin
-    Directory := GetCurrentDir;
-    SetCurrentDir(NativeGamePath('Film'));
-    FirstFrameNumber := -1;
-    if SysUtils.FindFirst('*', faAnyFile, FindData) = 0 then
-    begin
-      repeat
-        if (FindData.Attr and faDirectory) <> faDirectory then
-          FirstFrameNumber := Max(FirstFrameNumber, ExtractDigitsToIntW(WideString(AnsiString(FindData.Name))));
-      until SysUtils.FindNext(FindData) <> 0;
-      SysUtils.FindClose(FindData);
-    end;
-    SetCurrentDir(NativeGamePath(Directory));
-    Inc(FirstFrameNumber);
-    Frame := TGraphBufGR.Create(False);
-    Frame.AllocateNativePitch(GameScreenWidth, GameScreenHeight, GameScreenWidth * 3);
-    for Index := 0 to RecordingFrameCount - 1 do
-    begin
-      Ex_OKGF_Convert565toBGR(
-          RecordingFrameBuffers[Index],
-          GameScreenWidth * 2,
-          Frame.GetPixels,
-          Frame.PitchBytes,
-          Frame.Width,
-          Frame.Height
-      );
-      FileName := AnsiString('Film\' + IntToFixedWidthWideString(FirstFrameNumber + Index, 6) + '.bmp');
-      WriteBmpFile(FileName, Frame.GetPixels, Frame.PitchBytes, 24, $FF, $FF00, $FF0000, 0, Frame.Width, Frame.Height);
-    end;
-    Frame.Free;
-    RecordingFrameCount := 0;
-  end;
-end;
-
-procedure DrawTransparentBuffer16(Dest: Pointer; Pitch, X, Y: Integer; Source: Pointer; Clip: TRect; HalfAlpha: Boolean);
-var
-  InclusiveClip: TRect;
-begin
-  InclusiveClip.Left := Clip.Left;
-  InclusiveClip.Top := Clip.Top;
-  InclusiveClip.Right := Clip.Right - 1;
-  InclusiveClip.Bottom := Clip.Bottom - 1;
-  if HalfAlpha then
-    Ex_OKGR_TransBuf_HADrawClip_16(Dest, Pitch, X, Y, Source, InclusiveClip)
+  if not Types.IntersectRect(Visible, Clip, Classes.Rect(X, Y, X + Source.Width, Y + Source.Height)) then
+    Exit;
+  SX := Visible.Left - X;
+  SY := Visible.Top - Y;
+  Width := Visible.Right - Visible.Left;
+  Height := Visible.Bottom - Visible.Top;
+  if Source.BytesPerPixel = 4 then
+    Ex_OKGR_AlphaSimpleBuf_Draw_16(Dest, Pitch, Visible.Left, Visible.Top, Source.GetPixels, Source.PitchBytes, SX, SY, Width, Height)
+  else if HalfAlpha then
+    Ex_OKGR_HACopy_XY_XY_16(Dest, Pitch, Visible.Left, Visible.Top, Source.GetPixels, Source.PitchBytes, SX, SY, Width, Height)
   else
-    Ex_OKGR_TransBuf_DrawClip_WORD(Dest, Pitch, X, Y, Source, InclusiveClip);
-end;
-
-procedure CopyPalettedBuffer16Clipped(
-    Dest: Pointer;
-    DestPitch, X, Y: Integer;
-    Source, Palette: Pointer;
-    SourcePitch, Width, Height: Integer;
-    Clip: TRect
-);
-var
-  SourceX, SourceY: Integer;
-begin
-  if (X >= Clip.Right) or (Y >= Clip.Bottom) or (X + Width - 1 < Clip.Left) or (Y + Height - 1 < Clip.Top) then
-    Exit;
-  SourceX := 0;
-  SourceY := 0;
-  if X + Width - 1 >= Clip.Right then
-    Dec(Width, X + Width - 1 - (Clip.Right - 1));
-  if Y + Height - 1 >= Clip.Bottom then
-    Dec(Height, Y + Height - 1 - (Clip.Bottom - 1));
-  if X < Clip.Left then
-  begin
-    SourceX := Clip.Left - X;
-    Dec(Width, SourceX);
-    X := Clip.Left;
-  end;
-  if Y < Clip.Top then
-  begin
-    SourceY := Clip.Top - Y;
-    Dec(Height, SourceY);
-    Y := Clip.Top;
-  end;
-  Ex_OKGR_PalCopy_XY_XY_WORD(Dest, DestPitch, X, Y, Source, SourcePitch, SourceX, SourceY, Palette, Width, Height);
-end;
-
-procedure CopyGraphBuffer16Clipped(
-    Dest: Pointer;
-    DestPitch, X, Y: Integer;
-    Source: TGraphBufGR;
-    Clip: TRect;
-    HalfAlpha, UnusedOption: Boolean
-);
-var
-  SourceX, SourceY, Width, Height: Integer;
-begin
-  if (X >= Clip.Right) or (Y >= Clip.Bottom) or (Source.Width + X - 1 < Clip.Left) or (Source.Height + Y - 1 < Clip.Top) then
-    Exit;
-  SourceX := 0;
-  SourceY := 0;
-  Width := Source.Width;
-  Height := Source.Height;
-  if X + Width - 1 >= Clip.Right then
-    Dec(Width, X + Width - 1 - (Clip.Right - 1));
-  if Y + Height - 1 >= Clip.Bottom then
-    Dec(Height, Y + Height - 1 - (Clip.Bottom - 1));
-  if X < Clip.Left then
-  begin
-    SourceX := Clip.Left - X;
-    Dec(Width, SourceX);
-    X := Clip.Left;
-  end;
-  if Y < Clip.Top then
-  begin
-    SourceY := Clip.Top - Y;
-    Dec(Height, SourceY);
-    Y := Clip.Top;
-  end;
-  if HalfAlpha then
-    Ex_OKGR_HACopy_XY_XY_16(Dest, DestPitch, X, Y, Source.GetPixels, Source.PitchBytes, SourceX, SourceY, Width, Height)
-  else
-    Ex_OKGR_Copy_XY_XY_WORD(Dest, DestPitch, X, Y, Source.GetPixels, Source.PitchBytes, SourceX, SourceY, Width, Height);
-end;
-
-procedure CopyBuffer16Clipped(
-    Dest: Pointer;
-    DestPitch, X, Y: Integer;
-    Source: Pointer;
-    SourcePitch, Width, Height: Integer;
-    Clip: TRect;
-    UnusedOption: Boolean
-);
-var
-  SourceX, SourceY: Integer;
-begin
-  if (X >= Clip.Right) or (Y >= Clip.Bottom) or (X + Width - 1 < Clip.Left) or (Y + Height - 1 < Clip.Top) then
-    Exit;
-  SourceX := 0;
-  SourceY := 0;
-  if X + Width - 1 >= Clip.Right then
-    Dec(Width, X + Width - 1 - (Clip.Right - 1));
-  if Y + Height - 1 >= Clip.Bottom then
-    Dec(Height, Y + Height - 1 - (Clip.Bottom - 1));
-  if X < Clip.Left then
-  begin
-    SourceX := Clip.Left - X;
-    Dec(Width, SourceX);
-    X := Clip.Left;
-  end;
-  if Y < Clip.Top then
-  begin
-    SourceY := Clip.Top - Y;
-    Dec(Height, SourceY);
-    Y := Clip.Top;
-  end;
-  Ex_OKGR_Copy_XY_XY_WORD(Dest, DestPitch, X, Y, Source, SourcePitch, SourceX, SourceY, Width, Height);
-end;
-
-procedure CopyTransparentGraphBuffer16Clipped(
-    Dest: Pointer;
-    DestPitch, X, Y: Integer;
-    Source: TGraphBufGR;
-    Clip: TRect;
-    TransparentColor: Word
-);
-var
-  SourceX, SourceY, Width, Height: Integer;
-begin
-  if (X >= Clip.Right) or (Y >= Clip.Bottom) or (Source.Width + X - 1 < Clip.Left) or (Source.Height + Y - 1 < Clip.Top) then
-    Exit;
-  SourceX := 0;
-  SourceY := 0;
-  Width := Source.Width;
-  Height := Source.Height;
-  if X + Width - 1 >= Clip.Right then
-    Dec(Width, X + Width - 1 - (Clip.Right - 1));
-  if Y + Height - 1 >= Clip.Bottom then
-    Dec(Height, Y + Height - 1 - (Clip.Bottom - 1));
-  if X < Clip.Left then
-  begin
-    SourceX := Clip.Left - X;
-    Dec(Width, SourceX);
-    X := Clip.Left;
-  end;
-  if Y < Clip.Top then
-  begin
-    SourceY := Clip.Top - Y;
-    Dec(Height, SourceY);
-    Y := Clip.Top;
-  end;
-  Ex_OKGR_CopyTrans_XY_XY_WORD(
-      Dest,
-      DestPitch,
-      X,
-      Y,
-      Source.GetPixels,
-      Source.PitchBytes,
-      SourceX,
-      SourceY,
-      Width,
-      Height,
-      TransparentColor
-  );
-end;
-
-procedure DrawAlphaGraphBuffer16Clipped(Dest: Pointer; DestPitch, X, Y: Integer; Source: TGraphBufGR; Clip: TRect);
-var
-  SourceX, SourceY, Width, Height: Integer;
-begin
-  if (X >= Clip.Right) or (Y >= Clip.Bottom) or (Source.Width + X - 1 < Clip.Left) or (Source.Height + Y - 1 < Clip.Top) then
-    Exit;
-  SourceX := 0;
-  SourceY := 0;
-  Width := Source.Width;
-  Height := Source.Height;
-  if X + Width - 1 >= Clip.Right then
-    Dec(Width, X + Width - 1 - (Clip.Right - 1));
-  if Y + Height - 1 >= Clip.Bottom then
-    Dec(Height, Y + Height - 1 - (Clip.Bottom - 1));
-  if X < Clip.Left then
-  begin
-    SourceX := Clip.Left - X;
-    Dec(Width, SourceX);
-    X := Clip.Left;
-  end;
-  if Y < Clip.Top then
-  begin
-    SourceY := Clip.Top - Y;
-    Dec(Height, SourceY);
-    Y := Clip.Top;
-  end;
-  Ex_OKGR_AlphaSimpleBuf_Draw_16(Dest, DestPitch, X, Y, Source.GetPixels, Source.PitchBytes, SourceX, SourceY, Width, Height);
-end;
-
-procedure DrawAlphaBuffer16Clipped(
-    Dest: Pointer;
-    DestPitch, X, Y: Integer;
-    Source: Pointer;
-    SourcePitch, Width, Height: Integer;
-    Clip: TRect
-);
-var
-  SourceX, SourceY: Integer;
-begin
-  if (X >= Clip.Right) or (Y >= Clip.Bottom) or (X + Width - 1 < Clip.Left) or (Y + Height - 1 < Clip.Top) then
-    Exit;
-  SourceX := 0;
-  SourceY := 0;
-  if X + Width - 1 >= Clip.Right then
-    Dec(Width, X + Width - 1 - (Clip.Right - 1));
-  if Y + Height - 1 >= Clip.Bottom then
-    Dec(Height, Y + Height - 1 - (Clip.Bottom - 1));
-  if X < Clip.Left then
-  begin
-    SourceX := Clip.Left - X;
-    Dec(Width, SourceX);
-    X := Clip.Left;
-  end;
-  if Y < Clip.Top then
-  begin
-    SourceY := Clip.Top - Y;
-    Dec(Height, SourceY);
-    Y := Clip.Top;
-  end;
-  Ex_OKGR_AlphaSimpleBuf_Draw_16(Dest, DestPitch, X, Y, Source, SourcePitch, SourceX, SourceY, Width, Height);
-end;
-
-procedure DrawPaletteAlphaBuffer16Clipped(Dest: Pointer; DestPitch, X, Y: Integer; Source: TGraphBufPalGR; Clip: TRect);
-var
-  SourceX, SourceY, Width, Height: Integer;
-begin
-  if (X >= Clip.Right) or (Y >= Clip.Bottom) or (X + Source.Width - 1 < Clip.Left) or (Y + Source.Height - 1 < Clip.Top) then
-    Exit;
-  SourceX := 0;
-  SourceY := 0;
-  Width := Source.Width;
-  Height := Source.Height;
-  if X + Width - 1 >= Clip.Right then
-    Dec(Width, X + Width - 1 - (Clip.Right - 1));
-  if Y + Height - 1 >= Clip.Bottom then
-    Dec(Height, Y + Height - 1 - (Clip.Bottom - 1));
-  if X < Clip.Left then
-  begin
-    SourceX := Clip.Left - X;
-    Dec(Width, SourceX);
-    X := Clip.Left;
-  end;
-  if Y < Clip.Top then
-  begin
-    SourceY := Clip.Top - Y;
-    Dec(Height, SourceY);
-    Y := Clip.Top;
-  end;
-  Ex_OKGR_AlphaSimpleBufPalAlpha_Draw_16(
-      Dest,
-      DestPitch,
-      X,
-      Y,
-      Source.Pixels,
-      Source.PitchBytes,
-      SourceX,
-      SourceY,
-      Width,
-      Height,
-      Source.Palette
-  );
+    Ex_OKGR_Copy_XY_XY_WORD(Dest, Pitch, Visible.Left, Visible.Top, Source.GetPixels, Source.PitchBytes, SX, SY, Width, Height);
 end;
 
 procedure ExpandPaletteToBgra(
@@ -5957,120 +3803,26 @@ procedure ExpandPaletteToBgra(
 );
 var
   X, Y: Cardinal;
-  Offset: Cardinal;
+  Color: Cardinal;
 begin
+  if (Width = 0) or (Height = 0) then
+    Exit;
+  // Read each RGBA entry once. GI palettes may start on an unaligned byte.
   for Y := 0 to Height - 1 do
   begin
     for X := 0 to Width - 1 do
     begin
-      Offset := PByte(PAnsiChar(Source) + X)^ shl 2;
-      PColorBGRA(PAnsiChar(Dest) + X * SizeOf(TColorBGRA)).B := PByte(@PColorRGBA(PAnsiChar(Palette) + Offset).B)^;
-      PByte(@PColorBGRA(PAnsiChar(Dest) + X * SizeOf(TColorBGRA)).G)^ := PByte(@PColorRGBA(PAnsiChar(Palette) + Offset).G)^;
-      PByte(@PColorBGRA(PAnsiChar(Dest) + X * SizeOf(TColorBGRA)).R)^ := PColorRGBA(PAnsiChar(Palette) + Offset).R;
-      PByte(@PColorBGRA(PAnsiChar(Dest) + X * SizeOf(TColorBGRA)).A)^ := PByte(@PColorRGBA(PAnsiChar(Palette) + Offset).A)^;
+      Move((PByte(Palette) + PByte(Source)[X] * 4)^, Color, SizeOf(Color));
+{$IFDEF ENDIAN_BIG}
+      Color := (Color and $00FF00FF) or ((Color and $FF000000) shr 16) or ((Color and $0000FF00) shl 16);
+{$ELSE}
+      Color := (Color and $FF00FF00) or ((Color and $000000FF) shl 16) or ((Color and $00FF0000) shr 16);
+{$ENDIF}
+      Move(Color, (PByte(Dest) + X * 4)^, SizeOf(Color));
     end;
     Source := AddPointerOffset(Source, SourcePitch);
     Dest := AddPointerOffset(Dest, DestPitch);
   end;
-end;
-
-procedure BlendPaletteBuffer16Clipped(Dest: Pointer; DestPitch, X, Y: Integer; Source: TGraphBufPalGR; Clip: TRect);
-var
-  SourcePixels: PByte;
-  DestPixel: PByte;
-  Width: Integer;
-  Palette, MulTable: Pointer;
-  Column, Row, SourceSkip, DestSkip, Height: Integer;
-  SourceX, SourceY: Integer;
-  RedShift, GreenShift, GreenMask: Integer;
-  Color, Pixel, Blended: Cardinal;
-  Foreground, Background: PByte;
-
-  function ScaleRgb(Red, Green, Blue: Byte; TableRow: PByte): Cardinal;
-  begin
-    Result :=
-        ((Cardinal(TableRow[Red]) and $F8) shl RedShift)
-            or ((Cardinal(TableRow[Green]) and GreenMask) shl GreenShift)
-            or (Cardinal(TableRow[Blue]) shr 3);
-  end;
-
-begin
-  if (X >= Clip.Right) or (Y >= Clip.Bottom) or (X + Source.Width - 1 < Clip.Left) or (Y + Source.Height - 1 < Clip.Top) then
-    Exit;
-  SourceX := 0;
-  SourceY := 0;
-  Width := Source.Width;
-  Height := Source.Height;
-  if X + Width - 1 >= Clip.Right then
-    Dec(Width, X + Width - 1 - (Clip.Right - 1));
-  if Y + Height - 1 >= Clip.Bottom then
-    Dec(Height, Y + Height - 1 - (Clip.Bottom - 1));
-  if X < Clip.Left then
-  begin
-    SourceX := Clip.Left - X;
-    Dec(Width, SourceX);
-    X := Clip.Left;
-  end;
-  if Y < Clip.Top then
-  begin
-    SourceY := Clip.Top - Y;
-    Dec(Height, SourceY);
-    Y := Clip.Top;
-  end;
-  SourcePixels := PByte(PAnsiChar(Source.Pixels) + SourceY * Source.PitchBytes + SourceX);
-  Dest := Pointer(PAnsiChar(Dest) + Y * DestPitch + X * 2);
-  SourceSkip := Source.PitchBytes - Width;
-  DestSkip := DestPitch - Width * 2;
-  MulTable := Ex_OKGF_MulTable256x256;
-  Palette := Source.Palette;
-  if CurrentPixelFormat.TotalChannelBits = 16 then
-  begin
-    RedShift := 8;
-    GreenShift := 3;
-    GreenMask := $FC;
-  end
-  else
-  begin
-    RedShift := 7;
-    GreenShift := 2;
-    GreenMask := $F8;
-  end;
-  DestPixel := Dest;
-  for Row := 1 to Height do
-  begin
-    for Column := 1 to Width do
-    begin
-      Color := ReadDWordEC(PAnsiChar(Palette) + Integer(SourcePixels^) * SizeOf(Cardinal));
-      if Color shr 24 <> 0 then
-      begin
-        Foreground := PByte(PAnsiChar(MulTable) + Integer(Color shr 24) * 256);
-        Background := PByte(PAnsiChar(MulTable) + (255 - Integer(Color shr 24)) * 256);
-        Pixel := ReadWordEC(DestPixel);
-        // Quantize each contribution before adding, as in the RGB565/RGB555 loops.
-        // Combining full-precision channels first changes the low color bits.
-        Blended := ScaleRgb(Byte(Color), Byte(Color shr 8), Byte(Color shr 16), Foreground);
-        Inc(Blended, ScaleRgb((Pixel shr RedShift) and $F8, (Pixel shr GreenShift) and GreenMask, (Pixel shl 3) and $F8, Background));
-        WriteWordEC(DestPixel, Word(Blended));
-      end;
-      Inc(SourcePixels);
-      Inc(DestPixel, SizeOf(Word));
-    end;
-    Inc(SourcePixels, SourceSkip);
-    Inc(DestPixel, DestSkip);
-  end;
-end;
-
-procedure DrawGradientLine16Clipped(
-    Pixels: Pointer;
-    Pitch, X1, Y1: Integer;
-    Color1: Cardinal;
-    X2, Y2: Integer;
-    Color2: Cardinal;
-    Clip: TRect
-);
-begin
-  if Ex_OKGR_LineColor_Clip(X1, Y1, Color1, X2, Y2, Color2, Clip) <> 0 then
-    LineRasterizer16(ScreenRenderBuffer.GetPixels, ScreenRenderBuffer.PitchBytes, X1, Y1, Color1, X2, Y2, Color2);
 end;
 
 function IsVirtualKeyDown(Key: Integer): Boolean;
@@ -6236,39 +3988,6 @@ begin
   raise Exception.Create(Message);
 end;
 
-function Direct3DErrorText(Code: Integer): AnsiString;
-begin
-  Result := '';
-  case Code of
-    0: Result := 'D3D_OK';
-    -2005530600: Result := 'D3DERR_WRONGTEXTUREFORMAT';
-    -2005530599: Result := 'D3DERR_UNSUPPORTEDCOLOROPERATION';
-    -2005530598: Result := 'D3DERR_UNSUPPORTEDCOLORARG';
-    -2005530597: Result := 'D3DERR_UNSUPPORTEDALPHAOPERATION';
-    -2005530596: Result := 'D3DERR_UNSUPPORTEDALPHAARG';
-    -2005530595: Result := 'D3DERR_TOOMANYOPERATIONS';
-    -2005530594: Result := 'D3DERR_CONFLICTINGTEXTUREFILTER';
-    -2005530593: Result := 'D3DERR_UNSUPPORTEDFACTORVALUE';
-    -2005530591: Result := 'D3DERR_CONFLICTINGRENDERSTATE';
-    -2005530590: Result := 'D3DERR_UNSUPPORTEDTEXTUREFILTER';
-    -2005530586: Result := 'D3DERR_CONFLICTINGTEXTUREPALETTE';
-    -2005530585: Result := 'D3DERR_DRIVERINTERNALERROR';
-    -2005530522: Result := 'D3DERR_NOTFOUND';
-    -2005530521: Result := 'D3DERR_MOREDATA';
-    -2005530520: Result := 'D3DERR_DEVICELOST';
-    -2005530519: Result := 'D3DERR_DEVICENOTRESET';
-    -2005530518: Result := 'D3DERR_NOTAVAILABLE';
-    -2005532292: Result := 'D3DERR_OUTOFVIDEOMEMORY';
-    -2005530517: Result := 'D3DERR_INVALIDDEVICE';
-    -2005530516: Result := 'D3DERR_INVALIDCALL';
-    -2005530515: Result := 'D3DERR_DRIVERINVALIDCALL';
-  else
-    Result := SysUtils.IntToStr(Code);
-    Exit;
-  end;
-  Result := Result + ' (' + SysUtils.IntToStr(Code) + ')';
-end;
-
 function FormatUnixDateTime(Value: Cardinal): WideString;
 var
   DateValue: TDateTime;
@@ -6378,66 +4097,6 @@ end;
 procedure SetClipboardWideText(Text: WideString);
 begin
   SetGameClipboard(Text);
-end;
-
-procedure LogPresentationParameters;
-var
-  CurrentValue, PreviousValue: Cardinal;
-  Text, Fields: WideString;
-
-  procedure LogPresentationField(Name: WideString);
-  begin
-    if CurrentValue = PreviousValue then
-      Text := Name + ' = ' + SysUtils.IntToStr(Int64(CurrentValue))
-    else
-      Text := Name + ' = ' + SysUtils.IntToStr(Int64(CurrentValue)) + ', previous value = ' + SysUtils.IntToStr(Int64(PreviousValue));
-    Fields := Fields + LineEnding + Text;
-  end;
-begin
-  Fields := 'Presentation parameters:';
-  CurrentValue := Direct3DPresentParameters.BackBufferWidth;
-  PreviousValue := PreviousPresentParameters.BackBufferWidth;
-  LogPresentationField('BackBufferWidth');
-  CurrentValue := Direct3DPresentParameters.BackBufferHeight;
-  PreviousValue := PreviousPresentParameters.BackBufferHeight;
-  LogPresentationField('BackBufferHeight');
-  CurrentValue := Direct3DPresentParameters.BackBufferCount;
-  PreviousValue := PreviousPresentParameters.BackBufferCount;
-  LogPresentationField('BackBufferCount');
-  CurrentValue := Direct3DPresentParameters.BackBufferFormat;
-  PreviousValue := PreviousPresentParameters.BackBufferFormat;
-  LogPresentationField('BackBufferFormat');
-  CurrentValue := Direct3DPresentParameters.MultiSampleQuality;
-  PreviousValue := PreviousPresentParameters.MultiSampleQuality;
-  LogPresentationField('MultiSampleQuality');
-  CurrentValue := Direct3DPresentParameters.MultiSampleType;
-  PreviousValue := PreviousPresentParameters.MultiSampleType;
-  LogPresentationField('MultiSampleType');
-  CurrentValue := Direct3DPresentParameters.SwapEffect;
-  PreviousValue := PreviousPresentParameters.SwapEffect;
-  LogPresentationField('SwapEffect');
-  CurrentValue := Direct3DPresentParameters.DeviceWindow;
-  PreviousValue := PreviousPresentParameters.DeviceWindow;
-  LogPresentationField('hDeviceWindow');
-  CurrentValue := Ord(Boolean(Direct3DPresentParameters.Windowed) = True);
-  PreviousValue := Ord(Boolean(PreviousPresentParameters.Windowed) = True);
-  LogPresentationField('Windowed');
-  CurrentValue := Ord(Boolean(Direct3DPresentParameters.EnableAutoDepthStencil) = True);
-  PreviousValue := Ord(Boolean(PreviousPresentParameters.EnableAutoDepthStencil) = True);
-  LogPresentationField('EnableAutoDepthStencil');
-  CurrentValue := Direct3DPresentParameters.AutoDepthStencilFormat;
-  PreviousValue := PreviousPresentParameters.AutoDepthStencilFormat;
-  LogPresentationField('AutoDepthStencilFormat');
-  CurrentValue := Direct3DPresentParameters.Flags;
-  PreviousValue := PreviousPresentParameters.Flags;
-  LogPresentationField('Flags');
-  CurrentValue := Direct3DPresentParameters.FullScreenRefreshRateInHz;
-  PreviousValue := PreviousPresentParameters.FullScreenRefreshRateInHz;
-  LogPresentationField('FullScreen_RefreshRateInHz');
-  CurrentValue := Direct3DPresentParameters.PresentationInterval;
-  PreviousValue := PreviousPresentParameters.PresentationInterval;
-  LogPresentationField('PresentationInterval');
-  LogGameMessage(gllError, 'renderer', Fields);
 end;
 
 initialization
