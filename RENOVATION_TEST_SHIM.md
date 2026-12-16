@@ -15,9 +15,11 @@ portable behavior so far:
 - `RenCanDock` calls the target ship's `CanDock(GetPlayer)` method, matching the
   original virtual-method check used by the script when selecting stations.
 
-The other 17 callbacks still return integer zero. Most gameplay that depends on
-the DLL remains missing or degraded, and the original DLL's x86 code patches
-are not reproduced.
+`RenOp` is partially ported: operation codes 20 and 21 clear the two state
+tables that the original DLL clears. Its other operation codes still return
+zero. The remaining 16 callbacks also return integer zero. Most gameplay that
+depends on the DLL remains missing or degraded, and the original DLL's x86 code
+patches are not reproduced.
 
 The native library registration key is `ShuMercs_Renovation` because the
 `Path` in `Main.dat` ends in `ShuMercs_Renovation.dll`; the script-side alias

@@ -32,6 +32,15 @@ uses
   GameObjectRegistry,
   NativeScriptLibrary;
 
+const
+  RENOP_TRACKED_CAPACITY = 64;
+
+var
+  RenOpTrackedObjects: array[0..RENOP_TRACKED_CAPACITY - 1] of PtrUInt;
+  RenOpTrackedObjectCount: Integer;
+  RenOpTrackedIds: array[0..RENOP_TRACKED_CAPACITY - 1] of PtrUInt;
+  RenOpTrackedIdCount: Integer;
+
 procedure SF_ReturnZero(av: array of TVarEC; Code: TCodeEC);
 begin
   // NativeScriptLibrary passes the result cell in av[0].
@@ -138,9 +147,36 @@ begin
   av[0].SetInt(Ord(Ship.CanDock(Player)));
 end;
 
+procedure SF_RenOp(av: array of TVarEC; Code: TCodeEC);
+var
+  Op: Integer;
+begin
+  av[0].SetInt(0);
+  Op := av[1].GetInt;
+  case Op of
+    20:
+      begin
+        // The original DLL clears its tracked-object table for opcode 20.
+        RenOpTrackedObjectCount := 0;
+        FillChar(RenOpTrackedObjects, SizeOf(RenOpTrackedObjects), 0);
+        av[0].SetInt(1);
+      end;
+    21:
+      begin
+        // Opcode 21 clears the unique enemy-ID table before a new scan.
+        RenOpTrackedIdCount := 0;
+        FillChar(RenOpTrackedIds, SizeOf(RenOpTrackedIds), 0);
+        av[0].SetInt(1);
+      end;
+  end;
+end;
+
 procedure ResetShuMercsRenovationStub;
 begin
-  // The shim has no persistent state yet.
+  RenOpTrackedObjectCount := 0;
+  FillChar(RenOpTrackedObjects, SizeOf(RenOpTrackedObjects), 0);
+  RenOpTrackedIdCount := 0;
+  FillChar(RenOpTrackedIds, SizeOf(RenOpTrackedIds), 0);
 end;
 
 procedure RegisterShuMercsRenovationStub;
@@ -171,7 +207,7 @@ begin
   AddStub('int,RenSab,int,int,str');
   AddStub('int,RenSabOpen,int');
   Add('int,RenCanDock,dword', @SF_RenCanDock);
-  AddStub('int,RenOp,int,dword,dword,int');
+  Add('int,RenOp,int,dword,dword,int', @SF_RenOp);
   AddStub('int,RenSpy,int,int');
   AddStub('int,RenReloc,int,int');
   AddStub('int,RenLoadReset,int');
