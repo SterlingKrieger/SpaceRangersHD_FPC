@@ -4,10 +4,10 @@ unit ShuMercsRenovationStub;
 
 // Experimental import shim for ShuMercs Renovation.
 //
-// This unit only supplies ABI-compatible script imports so that the FPC
-// script loader can resolve ShuMercs_Renovation.dll without attempting to
-// load a Win32 PE DLL on Android. It DOES NOT reproduce the DLL's gameplay
-// behavior. Each export currently returns the neutral integer value 0.
+// This unit supplies script imports so that the FPC script loader can resolve
+// ShuMercs_Renovation.dll without attempting to load its Win32 PE DLL on
+// Android. Most exports remain placeholders; verified behaviors are ported
+// incrementally against the FPC game model.
 //
 // In particular, the original DLL patches x86 game code. Those patches must
 // be reverse-engineered and reimplemented against the FPC game model before
@@ -24,14 +24,87 @@ implementation
 
 {$IFDEF NATIVE_SHUMERCS_RENOVATION}
 uses
+  aGalaxy,
+  aItem,
+  aShip,
   EC_Expression,
+  GameObjectRegistry,
   NativeScriptLibrary;
 
 procedure SF_ReturnZero(av: array of TVarEC; Code: TCodeEC);
 begin
-  // All 21 imports declared by the supplied current Main.dat return int.
   // NativeScriptLibrary passes the result cell in av[0].
   av[0].SetInt(0);
+end;
+
+procedure SF_RenStarDays(av: array of TVarEC; Code: TCodeEC);
+var
+  Star: TStar;
+  StarAddress: Pointer;
+begin
+  // The original export reads TStar.DaysSincePlayerVisit at x86 offset $70.
+  // TStar is owned by Galaxy.Stars rather than GameObjectRegistry, so verify
+  // membership before checking the class or reading its fields.
+  av[0].SetInt(-1);
+  StarAddress := Pointer(PtrUInt(av[1].GetDword));
+  Star := nil;
+  if (StarAddress = nil) or not IsLiveGameObject(Galaxy) then
+    Exit;
+  if (Galaxy.Stars = nil) or (Galaxy.Stars.IndexOf(StarAddress) < 0) then
+    Exit;
+  if TObject(StarAddress) is TStar then
+    Star := TStar(StarAddress);
+  if Star <> nil then
+    av[0].SetInt(Star.DaysSincePlayerVisit);
+end;
+
+function TryGetShipDropItem(ShipValue, ItemValue: PtrUInt; out Ship: TShip; out Item: TItem): Boolean;
+var
+  ShipObject, ItemObject: TObject;
+begin
+  Ship := nil;
+  Item := nil;
+  Result := False;
+  if (ShipValue = 0) or (ItemValue = 0)
+      or not IsLiveGameObject(Pointer(ShipValue))
+      or not IsLiveGameObject(Pointer(ItemValue)) then
+    Exit;
+  ShipObject := TObject(Pointer(ShipValue));
+  ItemObject := TObject(Pointer(ItemValue));
+  if not (ShipObject is TShip) or not (ItemObject is TItem) then
+    Exit;
+  Ship := TShip(ShipObject);
+  Item := TItem(ItemObject);
+  Result := Ship.GuaranteedDeathDropItems <> nil;
+end;
+
+procedure SF_RenDropHas(av: array of TVarEC; Code: TCodeEC);
+var
+  Ship: TShip;
+  Item: TItem;
+begin
+  av[0].SetInt(0);
+  if TryGetShipDropItem(PtrUInt(av[1].GetDword), PtrUInt(av[2].GetDword), Ship, Item) then
+    av[0].SetInt(Ord(Ship.GuaranteedDeathDropItems.IndexOf(Item) >= 0));
+end;
+
+procedure SF_RenDropTake(av: array of TVarEC; Code: TCodeEC);
+var
+  Ship: TShip;
+  Item: TItem;
+  Index: Integer;
+begin
+  av[0].SetInt(0);
+  if not TryGetShipDropItem(PtrUInt(av[1].GetDword), PtrUInt(av[2].GetDword), Ship, Item) then
+    Exit;
+  Index := Ship.GuaranteedDeathDropItems.IndexOf(Item);
+  if Index >= 0 then
+  begin
+    // The original TList removes the pointer without freeing the item; the
+    // script caller either drops it elsewhere or frees it after this call.
+    Ship.GuaranteedDeathDropItems.Delete(Index);
+    av[0].SetInt(1);
+  end;
 end;
 
 procedure ResetShuMercsRenovationStub;
@@ -40,35 +113,39 @@ begin
 end;
 
 procedure RegisterShuMercsRenovationStub;
-  procedure Add(const Signature: WideString);
+  procedure Add(const Signature: WideString; Callback: TExpressionCallback);
   begin
     // The path declared in Main.dat ends in ShuMercs_Renovation.dll.
     // LibraryKey() strips directories and the .dll suffix, so this name
     // matches the native library registration key used by the loader.
-    RegisterNativeScriptFunction('ShuMercs_Renovation', Signature, @SF_ReturnZero);
+    RegisterNativeScriptFunction('ShuMercs_Renovation', Signature, Callback);
+  end;
+  procedure AddStub(const Signature: WideString);
+  begin
+    Add(Signature, @SF_ReturnZero);
   end;
 begin
-  Add('int,RenDllOn,int,int,int');
-  Add('int,RenDocsWindow,int');
-  Add('int,RenBail,int,str');
-  Add('int,RenKit,str,str,str');
-  Add('int,RenStarDays,dword');
-  Add('int,RenDropTake,dword,dword');
-  Add('int,RenDropHas,dword,dword');
-  Add('int,RenPlanetFloor,dword');
-  Add('int,RenSquad,int,dword,str');
-  Add('int,RenEmployer,dword,str');
-  Add('int,RenBuyDrop,int,int,int,int,int');
-  Add('int,RenWatch,int,dword');
-  Add('int,RenSab,int,int,str');
-  Add('int,RenSabOpen,int');
-  Add('int,RenCanDock,dword');
-  Add('int,RenOp,int,dword,dword,int');
-  Add('int,RenSpy,int,int');
-  Add('int,RenReloc,int,int');
-  Add('int,RenLoadReset,int');
-  Add('int,RenHQGuard,int');
-  Add('int,RenTypeShow,int,str,str');
+  AddStub('int,RenDllOn,int,int,int');
+  AddStub('int,RenDocsWindow,int');
+  AddStub('int,RenBail,int,str');
+  AddStub('int,RenKit,str,str,str');
+  Add('int,RenStarDays,dword', @SF_RenStarDays);
+  Add('int,RenDropTake,dword,dword', @SF_RenDropTake);
+  Add('int,RenDropHas,dword,dword', @SF_RenDropHas);
+  AddStub('int,RenPlanetFloor,dword');
+  AddStub('int,RenSquad,int,dword,str');
+  AddStub('int,RenEmployer,dword,str');
+  AddStub('int,RenBuyDrop,int,int,int,int,int');
+  AddStub('int,RenWatch,int,dword');
+  AddStub('int,RenSab,int,int,str');
+  AddStub('int,RenSabOpen,int');
+  AddStub('int,RenCanDock,dword');
+  AddStub('int,RenOp,int,dword,dword,int');
+  AddStub('int,RenSpy,int,int');
+  AddStub('int,RenReloc,int,int');
+  AddStub('int,RenLoadReset,int');
+  AddStub('int,RenHQGuard,int');
+  AddStub('int,RenTypeShow,int,str,str');
 end;
 
 {$ENDIF}
