@@ -26,6 +26,7 @@ implementation
 uses
   aGalaxy,
   aItem,
+  aPlayer,
   aShip,
   EC_Expression,
   GameObjectRegistry,
@@ -58,22 +59,36 @@ begin
     av[0].SetInt(Star.DaysSincePlayerVisit);
 end;
 
-function TryGetShipDropItem(ShipValue, ItemValue: PtrUInt; out Ship: TShip; out Item: TItem): Boolean;
+function TryGetShip(ShipValue: PtrUInt; out Ship: TShip): Boolean;
 var
-  ShipObject, ItemObject: TObject;
+  ShipObject: TObject;
 begin
   Ship := nil;
-  Item := nil;
   Result := False;
-  if (ShipValue = 0) or (ItemValue = 0)
-      or not IsLiveGameObject(Pointer(ShipValue))
-      or not IsLiveGameObject(Pointer(ItemValue)) then
+  if (ShipValue = 0) or not IsLiveGameObject(Pointer(ShipValue)) then
     Exit;
   ShipObject := TObject(Pointer(ShipValue));
-  ItemObject := TObject(Pointer(ItemValue));
-  if not (ShipObject is TShip) or not (ItemObject is TItem) then
+  if not (ShipObject is TShip) then
     Exit;
   Ship := TShip(ShipObject);
+  Result := True;
+end;
+
+function TryGetShipDropItem(ShipValue, ItemValue: PtrUInt; out Ship: TShip; out Item: TItem): Boolean;
+var
+  ItemObject: TObject;
+begin
+  Item := nil;
+  Result := False;
+  if ItemValue = 0 then
+    Exit;
+  if not TryGetShip(ShipValue, Ship) then
+    Exit;
+  if not IsLiveGameObject(Pointer(ItemValue)) then
+    Exit;
+  ItemObject := TObject(Pointer(ItemValue));
+  if not (ItemObject is TItem) then
+    Exit;
   Item := TItem(ItemObject);
   Result := Ship.GuaranteedDeathDropItems <> nil;
 end;
@@ -105,6 +120,22 @@ begin
     Ship.GuaranteedDeathDropItems.Delete(Index);
     av[0].SetInt(1);
   end;
+end;
+
+procedure SF_RenCanDock(av: array of TVarEC; Code: TCodeEC);
+var
+  Ship: TShip;
+  Player: TPlayer;
+begin
+  av[0].SetInt(0);
+  if not TryGetShip(PtrUInt(av[1].GetDword), Ship) then
+    Exit;
+  Player := GetPlayer;
+  if not IsLiveGameObject(Player) then
+    Exit;
+  if not (Player is TPlayer) then
+    Exit;
+  av[0].SetInt(Ord(Ship.CanDock(Player)));
 end;
 
 procedure ResetShuMercsRenovationStub;
@@ -139,7 +170,7 @@ begin
   AddStub('int,RenWatch,int,dword');
   AddStub('int,RenSab,int,int,str');
   AddStub('int,RenSabOpen,int');
-  AddStub('int,RenCanDock,dword');
+  Add('int,RenCanDock,dword', @SF_RenCanDock);
   AddStub('int,RenOp,int,dword,dword,int');
   AddStub('int,RenSpy,int,int');
   AddStub('int,RenReloc,int,int');
